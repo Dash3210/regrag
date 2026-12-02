@@ -184,7 +184,12 @@ class SentenceTransformerEncoder:
         """Return embedding dimensionality, loading the underlying model lazily if needed."""
         if self._dimension is None:
             model = self._ensure_model()
-            dim = model.get_sentence_embedding_dimension()
+            dim_getter = getattr(model, "get_embedding_dimension", None)
+            dim = (
+                dim_getter()
+                if callable(dim_getter)
+                else model.get_sentence_embedding_dimension()
+            )
             if not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0:
                 raise IndexBuildError(
                     f"Model {self.model_name!r} returned invalid embedding dimension: {dim!r}"

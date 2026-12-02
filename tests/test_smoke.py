@@ -20,7 +20,18 @@ import regrag
 from regrag import _phase, cli
 from regrag.corpus.fetch import ChecksumMismatchError, FetchError, FetchResult, ManifestError
 from regrag.corpus.parse import ParseError, ParseReport
+from regrag.eval import (
+    ABLATION_CONFIGS,
+    ConfigMetrics,
+    EvalError,
+    EvalRunReport,
+    GateCheck,
+    GateVerdict,
+    NegativeControlOutcome,
+    NegativeGateReport,
+)
 from regrag.index.build import IndexBuildError, IndexIntegrityError, IndexReport
+from regrag.retrieve import RetrievalError
 
 
 def _build_minimal_pdf(lines: list[str]) -> bytes:
@@ -112,6 +123,8 @@ def test_cli_empty_args_exits_two() -> None:
         ["fetch", "--help"],
         ["parse", "--help"],
         ["index", "--help"],
+        ["eval", "--help"],
+        ["gate-negative", "--help"],
     ],
 )
 def test_cli_help_exits_zero(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
@@ -453,6 +466,283 @@ def test_cli_index_errors_return_one(
     assert expected_msg in captured.err
 
 
+def _make_fake_eval_report(
+    *, passed: bool, split: str = "test", mode: str = "pinned"
+) -> EvalRunReport:
+    metrics_by_config = {
+        cfg: ConfigMetrics(
+            config=cfg,
+            question_count=120,
+            answerable_count=100,
+            unanswerable_count=20,
+            numeric_count=32,
+            version_target_count=12,
+            recall_at_5=0.80 if cfg != "bm25_fixed" else 0.50,
+            ndcg_at_10=0.82 if cfg != "bm25_fixed" else 0.52,
+            citation_precision=0.75 if cfg != "bm25_fixed" else 0.45,
+            citation_recall=0.78 if cfg != "bm25_fixed" else 0.48,
+            numeric_exact_match=0.72 if cfg != "bm25_fixed" else 0.40,
+            abstention_precision=0.85,
+            abstention_recall=0.90,
+            version_confusion_rate=0.0,
+            mean_latency_ms=12.5,
+            cost_per_1k_queries_usd=0.0,
+        )
+        for cfg in ABLATION_CONFIGS
+    }
+    verdict = GateVerdict(
+        passed=passed,
+        candidate_config="extractive",
+        baseline_config="bm25_fixed",
+        split=split,
+        checks=(
+            GateCheck(
+                name="ndcg_gain_vs_baseline",
+                passed=passed,
+                actual=0.30 if passed else 0.02,
+                threshold=0.08,
+                detail="synthetic check",
+            ),
+        ),
+        summary=f"GATE VERDICT: {'PASS' if passed else 'FAIL'}",
+    )
+    return EvalRunReport(
+        mode=mode,
+        split=split,
+        questions_count=120,
+        questions_sha256="a" * 64,
+        predictions_sha256="b" * 64,
+        metrics_by_config=metrics_by_config,
+        gate_verdict=verdict,
+        duration_s=0.12,
+    )
+
+
+def _make_fake_negative_report(*, passed: bool, split: str = "test") -> NegativeGateReport:
+    fail_verdict = GateVerdict(
+        passed=not passed,
+        candidate_config="bm25_fixed",
+        baseline_config="bm25_fixed",
+        split=split,
+        checks=(),
+        summary="synthetic negative verdict",
+    )
+    return NegativeGateReport(
+        passed=passed,
+        split=split,
+        controls=(
+            NegativeControlOutcome(
+                name="bm25_fixed_as_candidate",
+                passed=passed,
+                mutation_precondition=True,
+                gate_verdict=fail_verdict,
+                detail=f"precondition=True, gate_passed={not passed}",
+            ),
+            NegativeControlOutcome(
+                name="version_blind_sabotage",
+                passed=passed,
+                mutation_precondition=True,
+                gate_verdict=fail_verdict,
+                detail=(
+                    f"version_confusion_rate=0.5000, precondition=True, "
+                    f"gate_passed={not passed}"
+                ),
+            ),
+        ),
+    )
+
+
+def test_cli_eval_forwards_flags_and_returns_zero_on_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    captured_kwargs: dict[str, Any] = {}
+    questions = tmp_path / "questions.jsonl"
+    index_dir = tmp_path / "index"
+    pinned_preds = tmp_path / "pinned_predictions.jsonl"
+    pinned_res = tmp_path / "pinned_results.json"
+    out_path = tmp_path / "report.md"
+
+    def fake_run_eval(**kwargs: Any) -> EvalRunReport:
+        captured_kwargs.update(kwargs)
+        return _make_fake_eval_report(passed=True, split="dev", mode="live")
+
+    monkeypatch.setattr(cli, "run_eval", fake_run_eval)
+
+    code = cli.main(
+        [
+            "eval",
+            "--mode",
+            "live",
+            "--split",
+            "dev",
+            "--questions",
+            str(questions),
+            "--index-dir",
+            str(index_dir),
+            "--pinned-predictions",
+            str(pinned_preds),
+            "--pinned-results",
+            str(pinned_res),
+            "--write-pinned",
+            "--output",
+            str(out_path),
+        ]
+    )
+    assert code == 0
+    assert captured_kwargs == {
+        "questions_path": questions,
+        "index_dir": index_dir,
+        "pinned_predictions_path": pinned_preds,
+        "pinned_results_path": pinned_res,
+        "mode": "live",
+        "split": "dev",
+        "write_pinned": True,
+        "output_path": out_path,
+    }
+    out = capsys.readouterr().out
+    assert "Evaluation Ablation (dev, mode=live, n=120)" in out
+    assert "**GATE VERDICT: PASS**" in out
+
+
+def test_cli_eval_returns_one_on_gate_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli,
+        "run_eval",
+        lambda **kwargs: _make_fake_eval_report(passed=False, split="test", mode="pinned"),
+    )
+
+    code = cli.main(["eval", "--mode", "pinned", "--split", "test"])
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "**GATE VERDICT: FAIL**" in out
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_msg"),
+    [
+        (lambda: EvalError("questions_sha256 mismatch"), "questions_sha256 mismatch"),
+        (lambda: RetrievalError("corrupt query"), "corrupt query"),
+        (lambda: IndexIntegrityError("stale index"), "stale index"),
+        (lambda: ValueError("invalid split"), "invalid split"),
+    ],
+)
+def test_cli_eval_errors_return_one(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc_factory: Any,
+    expected_msg: str,
+) -> None:
+    def failing_run_eval(**kwargs: Any) -> EvalRunReport:
+        raise exc_factory()
+
+    monkeypatch.setattr(cli, "run_eval", failing_run_eval)
+
+    code = cli.main(["eval", "--mode", "pinned"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "regrag eval:" in err
+    assert expected_msg in err
+
+
+def test_cli_gate_negative_forwards_flags_and_returns_zero_on_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    captured_kwargs: dict[str, Any] = {}
+    questions = tmp_path / "questions.jsonl"
+    index_dir = tmp_path / "index"
+    pinned_preds = tmp_path / "pinned_predictions.jsonl"
+    pinned_res = tmp_path / "pinned_results.json"
+
+    def fake_run_gate_negative(**kwargs: Any) -> NegativeGateReport:
+        captured_kwargs.update(kwargs)
+        return _make_fake_negative_report(passed=True, split="dev")
+
+    monkeypatch.setattr(cli, "run_gate_negative", fake_run_gate_negative)
+
+    code = cli.main(
+        [
+            "gate-negative",
+            "--mode",
+            "pinned",
+            "--split",
+            "dev",
+            "--questions",
+            str(questions),
+            "--index-dir",
+            str(index_dir),
+            "--pinned-predictions",
+            str(pinned_preds),
+            "--pinned-results",
+            str(pinned_res),
+        ]
+    )
+    assert code == 0
+    assert captured_kwargs == {
+        "questions_path": questions,
+        "index_dir": index_dir,
+        "pinned_predictions_path": pinned_preds,
+        "pinned_results_path": pinned_res,
+        "mode": "pinned",
+        "split": "dev",
+    }
+    out = capsys.readouterr().out
+    assert "NEGATIVE-CONTROL GATE: PASS (split=dev)" in out
+    assert "bm25_fixed_as_candidate: PASS" in out
+    assert "version_blind_sabotage: PASS" in out
+    assert "mutation_precondition=True" in out
+
+
+def test_cli_gate_negative_returns_one_on_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        cli,
+        "run_gate_negative",
+        lambda **kwargs: _make_fake_negative_report(passed=False, split="test"),
+    )
+
+    code = cli.main(["gate-negative", "--mode", "pinned"])
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "NEGATIVE-CONTROL GATE: FAIL (split=test)" in out
+    assert "bm25_fixed_as_candidate: FAIL" in out
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_msg"),
+    [
+        (lambda: EvalError("missing pinned artifact"), "missing pinned artifact"),
+        (lambda: RetrievalError("retriever failed"), "retriever failed"),
+        (lambda: IndexIntegrityError("bad sqlite digest"), "bad sqlite digest"),
+        (lambda: ValueError("bad threshold"), "bad threshold"),
+    ],
+)
+def test_cli_gate_negative_errors_return_one(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc_factory: Any,
+    expected_msg: str,
+) -> None:
+    def failing_run_gate_negative(**kwargs: Any) -> NegativeGateReport:
+        raise exc_factory()
+
+    monkeypatch.setattr(cli, "run_gate_negative", failing_run_gate_negative)
+
+    code = cli.main(["gate-negative", "--mode", "pinned"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "regrag gate-negative:" in err
+    assert expected_msg in err
+
+
 def test_run_module_as_main(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -497,16 +787,16 @@ def test_python_m_regrag_cli_version_and_phase_gate_subprocess() -> None:
     assert version_proc.returncode == 0
     assert version_proc.stdout.strip() == f"regrag {regrag.__version__}"
 
-    eval_proc = subprocess.run(
-        [sys.executable, "-m", "regrag.cli", "eval"],
+    serve_proc = subprocess.run(
+        [sys.executable, "-m", "regrag.cli", "serve"],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert eval_proc.returncode != 0
-    combined = eval_proc.stdout + eval_proc.stderr
-    assert "P3" in combined
-    assert "eval" in combined
+    assert serve_proc.returncode != 0
+    combined = serve_proc.stdout + serve_proc.stderr
+    assert "P4" in combined
+    assert "serve" in combined
 
 
 def test_console_script_entry_point() -> None:
@@ -530,16 +820,16 @@ def test_installed_console_script_version_and_phase_gate() -> None:
     assert version_proc.returncode == 0
     assert version_proc.stdout.strip() == f"regrag {regrag.__version__}"
 
-    eval_proc = subprocess.run(
-        [str(script_path), "eval"],
+    serve_proc = subprocess.run(
+        [str(script_path), "serve"],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert eval_proc.returncode != 0
-    combined = eval_proc.stdout + eval_proc.stderr
-    assert "P3" in combined
-    assert "eval" in combined
+    assert serve_proc.returncode != 0
+    combined = serve_proc.stdout + serve_proc.stderr
+    assert "P4" in combined
+    assert "serve" in combined
 
 
 def test_makefile_help_and_docker_phase_gate(repo_root: Path) -> None:
@@ -584,14 +874,13 @@ def test_cli_unknown_subcommand_exits_two() -> None:
 @pytest.mark.parametrize(
     ("subcommand", "expected_phase"),
     [
-        ("eval", "P3"),
-        ("gate-negative", "P3"),
         ("serve", "P4"),
     ],
 )
 def test_cli_unimplemented_subcommands_raise_phase_exit(
     subcommand: str, expected_phase: str
 ) -> None:
+    assert cli._UNIMPLEMENTED_PHASES == {"serve": "P4"}
     with pytest.raises(SystemExit) as exc_info:
         cli.main([subcommand])
     message = str(exc_info.value)
@@ -609,6 +898,10 @@ def test_cli_unimplemented_subcommands_raise_phase_exit(
         "regrag.index",
         "regrag.index.build",
         "regrag.retrieve",
+        "regrag.answer",
+        "regrag.eval",
+        "regrag.eval.metrics",
+        "regrag.eval.run",
     ],
 )
 def test_implemented_modules_export_public_api(module_name: str) -> None:
@@ -622,10 +915,6 @@ def test_implemented_modules_export_public_api(module_name: str) -> None:
 @pytest.mark.parametrize(
     ("module_name", "expected_phase"),
     [
-        ("regrag.answer", "P3"),
-        ("regrag.eval", "P3"),
-        ("regrag.eval.metrics", "P3"),
-        ("regrag.eval.run", "P3"),
         ("regrag.serve", "P4"),
     ],
 )
@@ -638,9 +927,9 @@ def test_stub_modules_expose_empty_all(module_name: str, expected_phase: str) ->
 
 def test_phase_todo_message_content() -> None:
     with pytest.raises(SystemExit) as exc_info:
-        _phase.todo("P3", "eval")
+        _phase.todo("P4", "serve")
     message = str(exc_info.value)
     assert "regrag:" in message
-    assert "P3" in message
-    assert "eval" in message
+    assert "P4" in message
+    assert "serve" in message
     assert "see README status table" in message

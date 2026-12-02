@@ -1,17 +1,20 @@
-"""Repository hygiene and P0/P1/P2 evaluation integrity checks."""
+"""Repository hygiene and P0/P1/P2/P3 evaluation integrity checks."""
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from regrag.corpus.fetch import load_manifest
+from regrag.eval import load_questions
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -252,7 +255,20 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
     assert decisions_path.is_file(), "docs/decisions.md must exist"
 
     content = decisions_path.read_text(encoding="utf-8")
-    for adr_num in ("001", "002", "003", "004", "005", "006", "007", "008", "009", "010"):
+    for adr_num in (
+        "001",
+        "002",
+        "003",
+        "004",
+        "005",
+        "006",
+        "007",
+        "008",
+        "009",
+        "010",
+        "011",
+        "012",
+    ):
         assert re.search(rf"^## ADR-{adr_num}\b", content, flags=re.MULTILINE), (
             f"Missing '## ADR-{adr_num}' heading in docs/decisions.md"
         )
@@ -294,6 +310,26 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
             ),
         ),
         ("ADR-010", ("Status: accepted", "index.sqlite", "index_meta.json")),
+        (
+            "ADR-011",
+            (
+                "Status: accepted",
+                "30 dev / 120 test",
+                "questions.jsonl",
+                "pinned_predictions.jsonl",
+                "make gate-negative",
+            ),
+        ),
+        (
+            "ADR-012",
+            (
+                "Status: accepted",
+                "extractive",
+                "local",
+                "hosted",
+                "verify_answer_citations",
+            ),
+        ),
     ):
         section = _extract_markdown_section(content, f"## {adr_id}", level=2)
         for token in expected_tokens:
@@ -623,6 +659,77 @@ def test_p1_parse_accuracy_report_reconciles_tables(repo_root: Path) -> None:
     assert {r["year"] for r in sporting_rows} == {"2024", "2025"}
 
 
+def test_eval_questions_stratification_and_gold_provenance(repo_root: Path) -> None:
+    questions_path = repo_root / "src" / "regrag" / "eval" / "questions.jsonl"
+    assert questions_path.is_file(), "src/regrag/eval/questions.jsonl must exist"
+
+    raw_bytes = questions_path.read_bytes()
+    assert b"\r" not in raw_bytes, "src/regrag/eval/questions.jsonl must use LF-only line endings"
+
+    questions = load_questions(questions_path)
+    assert len(questions) == 150, f"Expected 150 evaluation questions, found {len(questions)}"
+
+    category_counts = Counter(q.category for q in questions)
+    assert dict(category_counts) == {
+        "numeric": 40,
+        "definitional": 40,
+        "procedural_cross_ref": 30,
+        "unanswerable": 25,
+        "version_sensitive": 15,
+    }
+
+    split_counts = Counter(q.split for q in questions)
+    assert dict(split_counts) == {"dev": 30, "test": 120}
+
+    split_category_counts = Counter((q.split, q.category) for q in questions)
+    assert dict(split_category_counts) == {
+        ("dev", "numeric"): 8,
+        ("dev", "definitional"): 8,
+        ("dev", "procedural_cross_ref"): 6,
+        ("dev", "unanswerable"): 5,
+        ("dev", "version_sensitive"): 3,
+        ("test", "numeric"): 32,
+        ("test", "definitional"): 32,
+        ("test", "procedural_cross_ref"): 24,
+        ("test", "unanswerable"): 20,
+        ("test", "version_sensitive"): 12,
+    }
+
+    for q in questions:
+        for cid in q.gold_chunk_ids:
+            parts = cid.split("::")
+            section_kind = parts[1] if len(parts) >= 2 else ""
+            assert section_kind != "amendment_preview" and "::amendment_preview::" not in cid, (
+                f"{q.question_id} must not target amendment_preview chunk {cid!r}"
+            )
+
+    clauses_path = repo_root / "data" / "processed" / "clauses.jsonl"
+    if clauses_path.is_file():
+        clause_section_by_id: dict[str, str] = {}
+        for line in clauses_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            row = json.loads(stripped)
+            clause_section_by_id[str(row["chunk_id"])] = str(row.get("section_kind", ""))
+
+        missing_gold: list[tuple[str, str]] = []
+        preview_gold: list[tuple[str, str]] = []
+        for q in questions:
+            for cid in q.gold_chunk_ids:
+                if cid not in clause_section_by_id:
+                    missing_gold.append((q.question_id, cid))
+                elif clause_section_by_id[cid] == "amendment_preview":
+                    preview_gold.append((q.question_id, cid))
+
+        assert missing_gold == [], (
+            f"Gold chunk_ids missing from data/processed/clauses.jsonl: {missing_gold[:10]}"
+        )
+        assert preview_gold == [], (
+            f"Gold chunk_ids resolved to amendment_preview in clauses.jsonl: {preview_gold[:10]}"
+        )
+
+
 def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) -> None:
     readme_path = repo_root / "README.md"
     assert readme_path.is_file(), "README.md must exist"
@@ -637,7 +744,12 @@ def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) ->
     assert "docs/p2-index-retrieval.md" in content, (
         "README.md must link docs/p2-index-retrieval.md"
     )
+    assert "docs/p3-eval-report.md" in content, "README.md must link docs/p3-eval-report.md"
     assert "make index" in content, "README.md must document make index"
+    assert "make eval" in content, "README.md must document make eval"
+    assert "make gate-negative" in content, "README.md must document make gate-negative"
+    for mode_name in ("extractive", "local", "hosted"):
+        assert mode_name in content, f"README.md must document {mode_name!r} answer mode"
     assert "docs/decisions.md" in content, "README.md must link docs/decisions.md"
     assert "corpus/manifest.json" in content, "README.md must link corpus/manifest.json"
     assert "FIA Formula 1" in content, "README.md must name the FIA Formula 1 corpus"

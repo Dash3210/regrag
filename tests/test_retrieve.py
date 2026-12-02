@@ -35,6 +35,7 @@ from regrag.retrieve import (
     RetrievalHit,
     RetrievalResult,
     VersionLeakageError,
+    check_regulatory_domain_guard,
     extract_query_years,
     sanitize_fts5_query,
     verify_version_isolation,
@@ -564,6 +565,7 @@ def test_public_api_contract_and_no_eager_sentence_transformers_import() -> None
         "CrossEncoderReranker",
         "RetrievalHit",
         "RetrievalResult",
+        "check_regulatory_domain_guard",
         "extract_query_years",
         "sanitize_fts5_query",
         "verify_version_isolation",
@@ -582,12 +584,108 @@ def test_public_api_contract_and_no_eager_sentence_transformers_import() -> None
         ("Maximum floor width is 2000mm and engine runs at 2000 rpm.", ()),
         ("Force of 2000 N, 2000kg, 2000Hz, 2000cm, 2000 kPa, 2000 bar, 2000 ms, 2000 km/h.", ()),
         ("Temperature 2000 C and 2000 deg, torque 2000 Nm, duration 2000 s, 2000 mph.", ()),
+        ("Power 2000 W, 2000 W power, 2000 kW, 2000 MW, and temperature 2000 °C, 2000°F.", ()),
+        ("2020mm span with 2000mm wheelbase", ()),
+        ("2024 N-spec, 2024 S-duct, 2024 C-spec, and 2024 W-spec regulations", (2024,)),
+        ("2024 N-spec floor under 2000 W power, 2000 kW peak, 2000 °C, and 2020mm span", (2024,)),
         ("Clause 12024 or 20240 should not match, but 2024/2025 should.", (2024, 2025)),
         ("2024 regulations with 2000mm wheelbase", (2024,)),
     ],
 )
 def test_extract_query_years_and_unit_exclusions(query: str, expected: tuple[int, ...]) -> None:
     assert extract_query_years(query) == expected
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "What is the minimum front tyre pressure mandated by MotoGP technical rules for dry races?",
+        "What is the minimum weight of an IndyCar?",
+        "NASCAR pit speed limit?",
+        "Is DRS allowed in Formula E?",
+        "Minimum mass for Formula 2 cars",
+        "Formula 3 wing rules",
+        "What does the WRC say about tyres?",
+        "WEC power unit regulations",
+        "Le Mans 24 hour pit stop rules",
+        "BTCC ballast rules",
+        "DTM floor rules",
+        "Supercars minimum mass",
+        "NFL salary cap",
+        "NBA draft rules",
+        "FIFA offside law",
+        "NHL overtime format",
+        "MLB pitch clock",
+        "Premier League relegation rules",
+        "How are World Cup groups drawn?",
+    ],
+)
+def test_domain_guard_flags_external_series(query: str) -> None:
+    assert check_regulatory_domain_guard(query) == "unsupported_domain"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Who won the 2019 Monaco Grand Prix?",
+        "Which team won the most races?",
+        "Which driver won the world championship in 2012?",
+        "Which constructor has won the championship?",
+        "Who has won more races, Hamilton or Schumacher?",
+        "He won the 2021 Formula 1 World Championship",
+        "Who was the race winner in Spa?",
+        "What are the current championship standings?",
+        "What is the lap record at Silverstone?",
+        "What was the pole position time in Monza?",
+        "How many points did Verstappen score in 2023?",
+        "Give me a recipe for pancakes",
+        "What is the boiling point of water?",
+    ],
+)
+def test_domain_guard_flags_non_regulatory(query: str) -> None:
+    assert check_regulatory_domain_guard(query) == "non_regulatory_query"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Who qualifies as a constructor?",
+        "How many Championship points are awarded to the winner of a race?",
+        "What is the minimum mass of the car in 2024?",
+        "Does the FIA Formula One World Championship allow DRS?",
+        "What does the FIA require for pit lane speed?",
+        "Formula 1 e.g. technical regulations",
+        "Formula One power unit cooling duct rules",
+        "Which driver is classified as the winner if the race is stopped?",
+        "What happens if a driver wins the Drivers' World Championship by tie-break?",
+        "What is the wecker threshold?",
+        "",
+        "   ",
+    ],
+)
+def test_domain_guard_no_false_positives(query: str) -> None:
+    assert check_regulatory_domain_guard(query) is None
+
+
+def test_domain_guards_abstain_in_retrieve_and_can_be_disabled(
+    built_index: tuple[Path, _TopicEncoder],
+) -> None:
+    index_dir, encoder = built_index
+    cases = {
+        "minimum mass mandated by MotoGP technical rules": "unsupported_domain",
+        "Which driver won the world championship?": "non_regulatory_query",
+    }
+    with HybridRetriever(index_dir, encoder=encoder, reranker=None) as retriever:
+        for query, reason in cases.items():
+            res = retriever.retrieve(query, config="hybrid_rrf")
+            assert res.abstained is True
+            assert res.abstention_reason == reason
+            assert res.hits == ()
+            assert res.candidate_count == 0
+            unguarded = retriever.retrieve(query, config="hybrid_rrf", enable_domain_guards=False)
+            assert unguarded.abstention_reason != reason
+        ok = retriever.retrieve("minimum mass", config="hybrid_rrf", year=2024)
+        assert ok.abstained is False
 
 
 def test_sanitize_fts5_query_handles_clauses_and_injection_strings() -> None:
@@ -1092,4 +1190,96 @@ def test_runtime_sabotage_tie_break_and_verify_integrity_false(
         HybridRetriever(index_dir, encoder="not_an_encoder")  # type: ignore[arg-type]
     with pytest.raises(RetrievalError):
         HybridRetriever(index_dir, reranker="not_a_reranker")  # type: ignore[arg-type]
+
+
+def test_verify_version_isolation_allowed_years_and_multiyear_sabotage(
+    built_index: tuple[Path, _TopicEncoder],
+) -> None:
+    index_dir, encoder = built_index
+    with HybridRetriever(index_dir, encoder=encoder, reranker=_MappingReranker([])) as retriever:
+        res_multi = retriever.retrieve(
+            "Compare 2024 and 2025 minimum mass", config="bm25_clause", year=None, top_k=5
+        )
+        assert res_multi.abstained is False
+        assert res_multi.effective_year is None
+        assert {h.year for h in res_multi.hits} == {2024, 2025}
+
+        verify_version_isolation(
+            res_multi.hits,
+            effective_year=None,
+            doc_type=None,
+            allowed_section_kinds=("normative", "appendix"),
+            allowed_years=(2024, 2025),
+        )
+
+        leaked_hit = replace(res_multi.hits[0], year=2023)
+        with pytest.raises(VersionLeakageError, match="allowed years"):
+            verify_version_isolation(
+                [*res_multi.hits, leaked_hit],
+                effective_year=None,
+                doc_type=None,
+                allowed_section_kinds=("normative", "appendix"),
+                allowed_years=(2024, 2025),
+            )
+
+        with pytest.raises(VersionLeakageError, match="allowed years"):
+            verify_version_isolation(
+                res_multi.hits,
+                effective_year=None,
+                doc_type=None,
+                allowed_section_kinds=("normative", "appendix"),
+                allowed_years=(),
+            )
+
+        # End-to-end runtime sabotage on multi-year retrieval must raise VersionLeakageError.
+        sabotaged_clauses = list(retriever._clauses)
+        target_idx = retriever._clause_idx_by_id["fia_2024_technical::normative::4.1"]
+        sabotaged_clauses[target_idx] = replace(sabotaged_clauses[target_idx], year=2026)
+        retriever._clauses = tuple(sabotaged_clauses)
+        with pytest.raises(VersionLeakageError, match="allowed years"):
+            retriever.retrieve(
+                "Compare 2024 and 2025 minimum mass", config="bm25_clause", year=None, top_k=5
+            )
+
+
+@pytest.mark.parametrize(
+    "param_name",
+    ["min_dense_score", "min_bm25_score", "min_rerank_score"],
+)
+@pytest.mark.parametrize(
+    "bad_value",
+    [float("nan"), float("inf"), float("-inf"), True],
+)
+def test_non_finite_score_threshold_validation(
+    built_index: tuple[Path, _TopicEncoder],
+    param_name: str,
+    bad_value: Any,
+) -> None:
+    index_dir, encoder = built_index
+    with pytest.raises(ValueError, match=param_name):
+        HybridRetriever(index_dir, encoder=encoder, **{param_name: bad_value})
+
+    with (
+        HybridRetriever(index_dir, encoder=encoder, reranker=_MappingReranker([])) as retriever,
+        pytest.raises(ValueError, match=param_name),
+    ):
+        retriever.retrieve("minimum mass", config="hybrid_rrf", **{param_name: bad_value})
+
+
+def test_finite_score_threshold_overrides_succeed(
+    built_index: tuple[Path, _TopicEncoder],
+) -> None:
+    index_dir, encoder = built_index
+    reranker = _MappingReranker([("798kg", 2.0)], default_score=-1.0)
+    with HybridRetriever(index_dir, encoder=encoder, reranker=reranker) as retriever:
+        res = retriever.retrieve(
+            "minimum mass",
+            config="hybrid_rerank",
+            year=2024,
+            min_dense_score=0.5,
+            min_bm25_score=0.0,
+            min_rerank_score=-2.0,
+        )
+        assert res.abstained is False
+        assert len(res.hits) >= 1
 

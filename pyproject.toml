@@ -38,7 +38,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-regrag = ["py.typed"]
+regrag = ["py.typed", "eval/*.jsonl", "eval/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

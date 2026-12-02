@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import re
 import sqlite3
 import time
@@ -52,10 +53,48 @@ _ALL_SECTION_KINDS: tuple[str, ...] = ("normative", "appendix", "amendment_previ
 
 _YEAR_RE = re.compile(
     r"(?<!\d)(20\d{2})(?!\d)"
-    r"(?!\s*(?:mm|cm|m|kg|g|l|hz|khz|mhz|rpm|bar|barg|kpa|mpa|n|nm|kph|km/h|mph|ms|s|deg|c)\b)",
+    r"(?!\s*(?:"
+    r"(?:mm|cm|kg|hz|khz|mhz|rpm|bar|barg|kpa|mpa|nm|kph|km/h|mph|ms|deg|kw|mw|°\s*[cf])\b"
+    r"|(?:m|g|l|n|s|c|w)\b(?!-)"
+    r"))",
     re.IGNORECASE,
 )
 _FTS5_TOKEN_RE = re.compile(r"\w+(?:\.\w+)*")
+
+# Regulatory-domain abstention guards: the corpus only holds FIA Formula 1 rulebooks.
+_UNSUPPORTED_DOMAIN_RE = re.compile(
+    r"(?<![\w])(?:"
+    r"moto\s?gp|indy\s?car|nascar|formula[\s-]*e(?![\w.])|formula[\s-]*[23](?!\d)|"
+    r"wrc|wec|le\s+mans|btcc|dtm|supercars|nfl|nba|fifa|nhl|mlb|"
+    r"premier\s+league|world\s+cup"
+    r")(?![\w])",
+    re.IGNORECASE,
+)
+_NON_REGULATORY_RE = re.compile(
+    r"\bwho\s+(?:has\s+|had\s+)?won\b|"
+    r"\bwhich\s+(?:team|driver|constructor|car|manufacturer)\s+(?:has\s+|had\s+)?won\b|"
+    r"\bwon\s+the\s+(?:[\w'-]+\s+){0,5}?(?:world\s+championship|grand\s+prix)\b|"
+    r"\brace\s+winner\b|\bchampionship\s+standings\b|\blap\s+record\b|"
+    r"\bpole\s+position\s+time\b|\bpoints\s+did\s+.{1,60}?\s+score\b|"
+    r"\brecipe\s+for\b|\bboiling\s+point\s+of\b",
+    re.IGNORECASE,
+)
+
+
+def check_regulatory_domain_guard(query: str) -> str | None:
+    """Return an abstention reason for out-of-domain or non-regulatory queries, else ``None``.
+
+    ``"unsupported_domain"``: names an external non-F1 series/league (e.g. MotoGP, NFL).
+    ``"non_regulatory_query"``: asks for contingent race outcomes or trivia that static
+    regulations never record (e.g. "who won", "lap record", "recipe for").
+    """
+    if not isinstance(query, str) or not query.strip():
+        return None
+    if _UNSUPPORTED_DOMAIN_RE.search(query):
+        return "unsupported_domain"
+    if _NON_REGULATORY_RE.search(query):
+        return "non_regulatory_query"
+    return None
 
 
 class RetrievalError(RuntimeError):
@@ -207,6 +246,18 @@ def _is_strict_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _validate_score_threshold(name: str, value: Any) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite number, got {value!r}") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return numeric
+
+
 def extract_query_years(query: str) -> tuple[int, ...]:
     """Extract sorted unique 4-digit 20xx regulation years, ignoring unit numbers."""
     if not isinstance(query, str) or not query:
@@ -234,14 +285,22 @@ def verify_version_isolation(
     effective_year: int | None,
     doc_type: str | None,
     allowed_section_kinds: Sequence[str],
+    allowed_years: Sequence[int] | None = None,
 ) -> None:
     """Raise VersionLeakageError if any hit violates year, doc_type, or section_kind rules."""
     allowed_kinds = set(allowed_section_kinds)
+    allowed_year_set = set(allowed_years) if allowed_years is not None else None
     for hit in hits:
-        if effective_year is not None and hit.year != effective_year:
+        if effective_year is not None:
+            if hit.year != effective_year:
+                raise VersionLeakageError(
+                    f"Year leakage detected for {hit.chunk_id!r}: "
+                    f"expected year {effective_year}, got {hit.year}"
+                )
+        elif allowed_year_set is not None and hit.year not in allowed_year_set:
             raise VersionLeakageError(
                 f"Year leakage detected for {hit.chunk_id!r}: "
-                f"expected year {effective_year}, got {hit.year}"
+                f"year {hit.year} not in allowed years {sorted(allowed_year_set)}"
             )
         if doc_type is not None and hit.doc_type != doc_type:
             raise VersionLeakageError(
@@ -350,9 +409,13 @@ class HybridRetriever:
         self.meta_path = self.index_dir / "index_meta.json"
         self._encoder: DenseEncoder | None = encoder
         self._reranker: Reranker | None = reranker
-        self._default_min_dense_score = float(min_dense_score)
-        self._default_min_bm25_score = float(min_bm25_score)
-        self._default_min_rerank_score = float(min_rerank_score)
+        self._default_min_dense_score = _validate_score_threshold(
+            "min_dense_score", min_dense_score
+        )
+        self._default_min_bm25_score = _validate_score_threshold("min_bm25_score", min_bm25_score)
+        self._default_min_rerank_score = _validate_score_threshold(
+            "min_rerank_score", min_rerank_score
+        )
         self._rrf_k = rrf_k
         self._default_rerank_candidates = rerank_candidates
         self._closed = False
@@ -843,6 +906,7 @@ class HybridRetriever:
         min_dense_score: float | None = None,
         min_bm25_score: float | None = None,
         min_rerank_score: float | None = None,
+        enable_domain_guards: bool = True,
     ) -> RetrievalResult:
         """Retrieve version-isolated chunks using the selected retrieval configuration."""
         t0 = time.perf_counter()
@@ -862,6 +926,21 @@ class HybridRetriever:
             raise RetrievalError(
                 f"rerank_candidates must be a positive integer, got {rerank_candidates!r}"
             )
+        resolved_min_dense = (
+            self._default_min_dense_score
+            if min_dense_score is None
+            else _validate_score_threshold("min_dense_score", min_dense_score)
+        )
+        resolved_min_bm25 = (
+            self._default_min_bm25_score
+            if min_bm25_score is None
+            else _validate_score_threshold("min_bm25_score", min_bm25_score)
+        )
+        resolved_min_rerank = (
+            self._default_min_rerank_score
+            if min_rerank_score is None
+            else _validate_score_threshold("min_rerank_score", min_rerank_score)
+        )
 
         allowed_kinds = self._allowed_kinds(include_amendment_preview)
         query_str = query if isinstance(query, str) else ""
@@ -904,6 +983,17 @@ class HybridRetriever:
                 candidate_count=0,
             )
 
+        if enable_domain_guards:
+            guard_reason = check_regulatory_domain_guard(query)
+            if guard_reason is not None:
+                return _build_result(
+                    (),
+                    effective_yr=effective_year,
+                    abstained=True,
+                    reason=guard_reason,
+                    candidate_count=0,
+                )
+
         hits, candidate_count, abstention_reason = self._run_config(
             query,
             config,
@@ -914,17 +1004,9 @@ class HybridRetriever:
             rerank_pool=(
                 self._default_rerank_candidates if rerank_candidates is None else rerank_candidates
             ),
-            min_dense=(
-                self._default_min_dense_score if min_dense_score is None else float(min_dense_score)
-            ),
-            min_bm25=(
-                self._default_min_bm25_score if min_bm25_score is None else float(min_bm25_score)
-            ),
-            min_rerank=(
-                self._default_min_rerank_score
-                if min_rerank_score is None
-                else float(min_rerank_score)
-            ),
+            min_dense=resolved_min_dense,
+            min_bm25=resolved_min_bm25,
+            min_rerank=resolved_min_rerank,
         )
         if abstention_reason is not None:
             return _build_result(
@@ -940,6 +1022,7 @@ class HybridRetriever:
             effective_year=effective_year,
             doc_type=doc_type,
             allowed_section_kinds=allowed_kinds,
+            allowed_years=filter_years,
         )
         return _build_result(
             hits,
@@ -966,6 +1049,7 @@ __all__ = [
     "RetrievalHit",
     "RetrievalResult",
     "VersionLeakageError",
+    "check_regulatory_domain_guard",
     "extract_query_years",
     "sanitize_fts5_query",
     "verify_version_isolation",

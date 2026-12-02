@@ -163,3 +163,53 @@
 - Alternatives rejected:
   - SQLite FTS5 + separate `.npy` embedding array + `meta.json` (`option_a_sqlite_fts5_plus_npy_and_meta_json`, `0.1042`): splits coupled rows across multiple files, complicating atomic replacement and risking silent index-to-vector row misalignment.
   - Separate SQLite database per season/year (`option_c_separate_sqlite_per_year`, `0.0121`): fragments cross-year queries and schema/provenance management when indexed pre-filter columns in a single database already enforce strict season isolation cleanly.
+
+## ADR-011 — Evaluation split (`30 dev / 120 test`), pre-registered external gate thresholds, and dual-mode CI verification
+- Status: accepted
+- Date: 2026-12-02
+- Context: Phase P3 must verify end-to-end retrieval, grounding, version isolation, and abstention quality without overfitting thresholds to the evaluation set, without relying on non-deterministic LLM-as-a-judge scoring, and without redistributing copyrighted FIA PDF text inside the git repository so clean-clone CI can still audit metrics deterministically.
+- Decision: Lock a stratified **`30 dev / 120 test` evaluation split** (`150` items in `src/regrag/eval/questions.jsonl`), pre-register six external held-out `test` gate rules before evaluating `test`, and support dual-mode (`live` and `pinned` / `auto`) evaluation alongside negative-control verification (`make gate-negative`):
+  1. **Stratified `30 dev / 120 test` split (`src/regrag/eval/questions.jsonl`, 150 items total)**:
+     - `dev` (`30` items, used for tuning and calibration): `8` `numeric`, `8` `definitional`, `6` `procedural_cross_ref`, `5` `unanswerable`, `3` `version_sensitive`.
+     - `test` (`120` held-out items, locked for final gate verification): `32` `numeric`, `32` `definitional`, `24` `procedural_cross_ref`, `20` `unanswerable`, `12` `version_sensitive`.
+  2. **Pre-registered held-out `test` gate rules** (locked prior to running `test`):
+     1. `candidate.ndcg_at_10 - bm25_fixed.ndcg_at_10 >= 0.08`
+     2. `candidate.citation_recall - bm25_fixed.citation_recall >= 0.08`
+     3. `candidate.version_confusion_rate == 0.0`
+     4. `candidate.abstention_precision >= 0.75` and `candidate.abstention_recall >= 0.80`
+     5. `candidate.citation_precision >= 0.50`
+     6. `candidate.numeric_exact_match >= 0.50`
+  3. **Dual-mode evaluation and negative controls**:
+     - `live` mode executes all retrieval and answer modes directly against local `data/index/index.sqlite` on CPU.
+     - `pinned` / `auto` clean-clone CI mode verifies SHA-256 hashes of `questions.jsonl` and a compact, copyright-clean `pinned_predictions.jsonl` (without redistributing PDF prose) while recomputing all metrics and the final gate verdict live through `metrics.py`.
+     - `make gate-negative` executes mandatory negative controls proving that both the `bm25_fixed` baseline and version-blind sabotage fail the gate.
+  Evaluated via `clm_decide`:
+  - Selected: `option_a_dev30_test120_preregistered_external_gate` (confidence `0.8066`)
+  - Candidate probabilities: `option_a_dev30_test120_preregistered_external_gate=0.8711`, `option_c_llm_as_judge=0.0685`, `option_b_single_150_from_best=0.0604`.
+- Consequences:
+  1. Separating a 30-item tuning split (`dev`) from a 120-item held-out evaluation split (`test`) with pre-registered thresholds prevents post-hoc threshold gaming and yields statistically meaningful category coverage across all five question types.
+  2. Dual-mode verification keeps clean-clone CI fast, deterministic, and copyright-compliant while still exercising the real `metrics.py` scoring and gate logic rather than trusting static precomputed scores.
+  3. Running `make gate-negative` ensures the evaluation gate actively rejects regressed baselines (`bm25_fixed`) and broken version isolation rather than passing vacuously.
+- Alternatives rejected:
+  - LLM-as-a-judge evaluation (`option_c_llm_as_judge`, `0.0685`): introduces paid API dependencies, judge prompt drift, and non-deterministic pass/fail verdicts incompatible with `$0` local reproducibility.
+  - Single 150-question pool tuned from the best run (`option_b_single_150_from_best`, `0.0604`): leaks evaluation items into tuning decisions and invalidates held-out generalization claims.
+
+## ADR-012 — Answer modes (`extractive | local | hosted`) and strict deterministic citation verification (`src/regrag/answer.py`)
+- Status: accepted
+- Date: 2026-12-02
+- Context: Phase P3 requires grounded answer synthesis over retrieved regulatory chunks that works offline at `$0.00` cost by default while optionally supporting local or hosted LLMs, without ever permitting fabricated clause references, wrong-year citations, or opaque orchestration frameworks.
+- Decision: Implement `AnswerEngine` in `src/regrag/answer.py` behind a typed `LLMClient` protocol supporting three explicit answer modes (`extractive`, `local`, `hosted`), guarded unconditionally by a deterministic fail-closed citation verifier (`verify_answer_citations()`):
+  1. **`extractive` (default, `$0.00`, offline)**: deterministic verbatim clause-span and table-row selector operating directly on retrieved evidence chunks with zero model or API cost.
+  2. **`local` (Ollama HTTP adapter)**: typed `LLMClient` implementation calling a local Ollama HTTP endpoint for open-weights synthesis while keeping network traffic local.
+  3. **`hosted` (OpenAI-compatible HTTPS adapter)**: typed `LLMClient` implementation targeting OpenAI-compatible HTTPS chat endpoints and reading credentials exclusively from `REGRAG_API_KEY` or `OPENAI_API_KEY` environment variables (never hardcoded).
+  4. **Unconditional fail-closed citation verification**: every generated response across all three modes passes through `verify_answer_citations()`, which validates that every cited clause/year matches retrieved evidence and fails closed into abstention (`unverified_citations`) whenever an invented or wrong-year citation is detected.
+  Evaluated via `clm_decide`:
+  - Selected: `option_a_extractive_clause_span_plus_strict_citation_verifier` (confidence `0.9632`)
+  - Candidate probabilities: `option_a_extractive_clause_span_plus_strict_citation_verifier=0.9755`, `option_c_langchain=0.0218`, `option_b_concat_only=0.0027`.
+- Consequences:
+  1. Default `extractive` mode enables deterministic, `$0.00`, offline CI and local evaluation with verbatim regulatory spans and numeric table rows.
+  2. Behind the typed `LLMClient` protocol, `local` (Ollama) and `hosted` (OpenAI-compatible) backends swap cleanly without changing retrieval, prompt assembly, or verification contracts.
+  3. Enforcing `verify_answer_citations()` unconditionally across all modes guarantees that hallucinated or cross-season citations fail closed into `unverified_citations` abstention rather than surfacing ungrounded answers.
+- Alternatives rejected:
+  - LangChain answer chain (`option_c_langchain`, `0.0218`): violates ADR-003's dependency contract and adds heavy abstraction layers that obscure prompt construction and deterministic citation verification.
+  - Raw chunk concatenation only (`option_b_concat_only`, `0.0027`): returns noisy multi-clause dumps instead of concise verbatim spans/table rows and lacks an explicit fail-closed citation verification boundary.

@@ -373,6 +373,35 @@ def test_sentence_transformer_encoder_e5_prefixes_and_batching(
         _ = bad_enc.dimension
 
 
+def test_sentence_transformer_encoder_prefers_get_embedding_dimension() -> None:
+    class _ModernST:
+        def get_embedding_dimension(self) -> int:
+            return 8
+
+        def get_sentence_embedding_dimension(self) -> int:
+            raise AssertionError("deprecated get_sentence_embedding_dimension should not be called")
+
+    class _LegacyST:
+        def get_sentence_embedding_dimension(self) -> int:
+            return 5
+
+    class _NonCallableModernST:
+        get_embedding_dimension = None
+
+        def get_sentence_embedding_dimension(self) -> int:
+            return 7
+
+    class _BadModernST:
+        def get_embedding_dimension(self) -> int:
+            return 0
+
+    assert SentenceTransformerEncoder(model=_ModernST()).dimension == 8
+    assert SentenceTransformerEncoder(model=_LegacyST()).dimension == 5
+    assert SentenceTransformerEncoder(model=_NonCallableModernST()).dimension == 7
+    with pytest.raises(IndexBuildError, match="dimension"):
+        _ = SentenceTransformerEncoder(model=_BadModernST()).dimension
+
+
 def test_build_fixed_chunks_sliding_window_and_amendment_isolation() -> None:
     pages = [
         CleanedPage(
