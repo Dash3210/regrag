@@ -12,7 +12,7 @@ Citation-grounded retrieval and evaluation over multi-year **FIA Formula 1 Techn
 | P1 | Corpus Fetch & Clause-Aware Parser | Complete |
 | P2 | Hybrid Index, Retrieval & Version-Isolation Guards | Complete |
 | P3 | Three Answer Modes, 150-Question Eval Harness & Ablation Gate | Complete |
-| P4 | FastAPI Service, Static Query UI & Observability | Planned |
+| P4 | FastAPI Service, Static Query UI & Observability | Complete |
 | P5 | Containerisation & CI Gate | Planned |
 | P6 | The Failing-Gate Pull Request | Planned |
 | P7 | Failure Taxonomy, Static Pages Report & Ship | Planned |
@@ -100,7 +100,7 @@ Check the installed CLI version:
 .venv\Scripts\regrag.exe version  # Windows (cmd.exe / PowerShell)
 ```
 
-Unimplemented phase subcommands (`serve` in `P4`) and `make docker` (`P5`) intentionally fail loudly with the phase in which they arrive.
+Unimplemented phase targets (`make docker` in `P5`) intentionally fail loudly with the phase in which they arrive.
 
 ## Indexing & Retrieval Configurations (P2)
 
@@ -132,13 +132,45 @@ Offline evaluation runs over the stratified 150-question benchmark (`src/regrag/
 - **`make eval`:** prints the Markdown ablation table and pre-registered 6-check gate verdict (exits `0` on `PASS`, `1` on `FAIL`).
 - **`make gate-negative`:** runs mandatory negative controls (`bm25_fixed_as_candidate` and `version_blind_sabotage`) verifying that degraded baselines and version-isolation failures are rejected by the gate.
 
+## API Service (`make serve`)
+
+Launch the local FastAPI citation-grounded QA service, zero-CDN static query UI, and Prometheus telemetry endpoint:
+
+```sh
+make serve
+```
+
+Or invoke `regrag serve` directly (supports `--host` default `127.0.0.1`, `--port` default `8000`, `--log-level` from `critical|error|warning|info|debug|trace` default `info`, `--index-dir`, `--manifest`, `--questions`, `--pinned-predictions`, and `--pinned-results`):
+
+```sh
+.venv/bin/regrag serve --host 127.0.0.1 --port 8000 --log-level info          # Linux / macOS
+.venv/Scripts/regrag.exe serve --host 127.0.0.1 --port 8000 --log-level info  # Windows (Git Bash / MSYS2)
+.venv\Scripts\regrag.exe serve --host 127.0.0.1 --port 8000 --log-level info  # Windows (cmd.exe / PowerShell)
+```
+
+### HTTP Endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /` | Zero-CDN self-contained HTML/CSS/JS query UI (CSP headers, `.textContent`-only rendering) |
+| `GET /health` | Liveness and index provenance metadata (always `200`; reports `status: "ok"` or `"degraded"`) |
+| `GET /ready` | Readiness probe (`200` when index, manifest/meta SHA-256 digests, and SQLite check pass; `503` otherwise) |
+| `POST /query` | Citation-grounded QA over `question` with optional `year`, `doc_type`, `mode`, `config`, `top_k`, and `max_citations` |
+| `GET /metrics` | Prometheus metrics from an isolated per-app `CollectorRegistry` with strictly bounded closed-enum labels |
+| `GET /eval` | Live-verified pinned test evaluation report (`gate_verdict`, `metrics_by_config`, digests, and `failure_summary`) |
+| `POST /reload` | Atomic hot-reload of index/manifest artifacts with integrity verification and `422` rollback on corrupt inputs |
+
+### Reload Authentication (`REGRAG_RELOAD_TOKEN`)
+
+`POST /reload` is protected by the `REGRAG_RELOAD_TOKEN` environment variable and fails closed with HTTP `503` whenever `REGRAG_RELOAD_TOKEN` is unset or blank. When configured, callers must supply the matching token via `Authorization: Bearer <token>` or `X-Reload-Token: <token>` (compared in constant time with `hmac.compare_digest`; missing, invalid, or conflicting headers return HTTP `401`). If candidate index or manifest artifacts fail integrity verification, `POST /reload` returns HTTP `422` and keeps the existing healthy runtime active.
+
 ## Corpus Licensing & Provenance
 
 The corpus comprises 4 official **FIA Formula 1 Technical & Sporting Regulations** PDFs (`fia_2024_technical`, `fia_2025_technical`, `fia_2024_sporting`, `fia_2025_sporting`; 583 pages total), pinned by exact HTTPS URL, byte size, page count, and SHA-256 digest in [corpus/manifest.json](corpus/manifest.json). `regrag fetch` verifies `%PDF-` headers, rejects HTTPS-to-HTTP redirect downgrades, and validates SHA-256 digests atomically before placing PDFs under gitignored `data/raw/`; `regrag parse` validates manifest provenance and writes deterministic JSONL outputs (`clauses.jsonl`, `pages.jsonl`, `parse_summary.json`) under gitignored `data/processed/`. Source regulation PDFs remain the property of the Fédération Internationale de l'Automobile (FIA) and are **never committed** to this repository.
 
 ## Documentation & Decisions
 
-- Architecture Decision Records (`ADR-001`–`ADR-012`, including P2 `ADR-008`–`ADR-010` and P3 `ADR-011`–`ADR-012`): [docs/decisions.md](docs/decisions.md)
+- Architecture Decision Records (`ADR-001`–`ADR-014`, including P2 `ADR-008`–`ADR-010`, P3 `ADR-011`–`ADR-012`, and P4 `ADR-013`–`ADR-014`): [docs/decisions.md](docs/decisions.md)
 - Phase P0 30-Clause PDF Corpus Spike: [docs/p0-corpus-spike.md](docs/p0-corpus-spike.md)
 - Phase P1 Parse Accuracy & 30-Clause Comparison Report: [docs/p1-parse-accuracy.md](docs/p1-parse-accuracy.md)
 - Phase P2 Hybrid Index & Retrieval Verification Report: [docs/p2-index-retrieval.md](docs/p2-index-retrieval.md)

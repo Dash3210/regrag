@@ -1,4 +1,4 @@
-"""Smoke tests for regrag packaging, CLI wiring, phase gating, Makefile, and stub modules."""
+"""Smoke tests for regrag packaging, CLI wiring, phase gating, Makefile, and public exports."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from regrag.eval import (
 )
 from regrag.index.build import IndexBuildError, IndexIntegrityError, IndexReport
 from regrag.retrieve import RetrievalError
+from regrag.serve import ServiceError
 
 
 def _build_minimal_pdf(lines: list[str]) -> bytes:
@@ -125,6 +126,7 @@ def test_cli_empty_args_exits_two() -> None:
         ["index", "--help"],
         ["eval", "--help"],
         ["gate-negative", "--help"],
+        ["serve", "--help"],
     ],
 )
 def test_cli_help_exits_zero(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
@@ -743,6 +745,85 @@ def test_cli_gate_negative_errors_return_one(
     assert expected_msg in err
 
 
+def test_cli_serve_forwards_flags(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    captured_kwargs: dict[str, Any] = {}
+    index_dir = tmp_path / "index"
+    manifest = tmp_path / "manifest.json"
+    questions = tmp_path / "questions.jsonl"
+    pinned_preds = tmp_path / "pinned_predictions.jsonl"
+    pinned_res = tmp_path / "pinned_results.json"
+
+    def fake_run_server(**kwargs: Any) -> None:
+        captured_kwargs.update(kwargs)
+
+    monkeypatch.setattr(cli, "run_server", fake_run_server)
+
+    code = cli.main(
+        [
+            "serve",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "9001",
+            "--index-dir",
+            str(index_dir),
+            "--manifest",
+            str(manifest),
+            "--questions",
+            str(questions),
+            "--pinned-predictions",
+            str(pinned_preds),
+            "--pinned-results",
+            str(pinned_res),
+            "--log-level",
+            "debug",
+        ]
+    )
+    assert code == 0
+    assert captured_kwargs == {
+        "host": "0.0.0.0",
+        "port": 9001,
+        "index_dir": index_dir,
+        "manifest_path": manifest,
+        "questions_path": questions,
+        "pinned_predictions_path": pinned_preds,
+        "pinned_results_path": pinned_res,
+        "log_level": "debug",
+    }
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_msg"),
+    [
+        (lambda: ServiceError("service initialization failed"), "service initialization failed"),
+        (
+            lambda: ValueError("port must be between 1 and 65535"),
+            "port must be between 1 and 65535",
+        ),
+        (lambda: OSError("address already in use"), "address already in use"),
+    ],
+)
+def test_cli_serve_errors_return_one(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc_factory: Any,
+    expected_msg: str,
+) -> None:
+    def failing_run_server(**kwargs: Any) -> None:
+        raise exc_factory()
+
+    monkeypatch.setattr(cli, "run_server", failing_run_server)
+
+    code = cli.main(["serve", "--port", "8000"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "regrag serve:" in err
+    assert expected_msg in err
+
+
 def test_run_module_as_main(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -788,15 +869,14 @@ def test_python_m_regrag_cli_version_and_phase_gate_subprocess() -> None:
     assert version_proc.stdout.strip() == f"regrag {regrag.__version__}"
 
     serve_proc = subprocess.run(
-        [sys.executable, "-m", "regrag.cli", "serve"],
+        [sys.executable, "-m", "regrag.cli", "serve", "--help"],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert serve_proc.returncode != 0
-    combined = serve_proc.stdout + serve_proc.stderr
-    assert "P4" in combined
-    assert "serve" in combined
+    assert serve_proc.returncode == 0
+    assert "--host" in serve_proc.stdout
+    assert "--port" in serve_proc.stdout
 
 
 def test_console_script_entry_point() -> None:
@@ -821,15 +901,14 @@ def test_installed_console_script_version_and_phase_gate() -> None:
     assert version_proc.stdout.strip() == f"regrag {regrag.__version__}"
 
     serve_proc = subprocess.run(
-        [str(script_path), "serve"],
+        [str(script_path), "serve", "--help"],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert serve_proc.returncode != 0
-    combined = serve_proc.stdout + serve_proc.stderr
-    assert "P4" in combined
-    assert "serve" in combined
+    assert serve_proc.returncode == 0
+    assert "--host" in serve_proc.stdout
+    assert "--port" in serve_proc.stdout
 
 
 def test_makefile_help_and_docker_phase_gate(repo_root: Path) -> None:
@@ -871,22 +950,8 @@ def test_cli_unknown_subcommand_exits_two() -> None:
     assert exc_info.value.code == 2
 
 
-@pytest.mark.parametrize(
-    ("subcommand", "expected_phase"),
-    [
-        ("serve", "P4"),
-    ],
-)
-def test_cli_unimplemented_subcommands_raise_phase_exit(
-    subcommand: str, expected_phase: str
-) -> None:
-    assert cli._UNIMPLEMENTED_PHASES == {"serve": "P4"}
-    with pytest.raises(SystemExit) as exc_info:
-        cli.main([subcommand])
-    message = str(exc_info.value)
-    assert expected_phase in message
-    assert subcommand in message
-    assert "see README status table" in message
+def test_cli_unimplemented_subcommands_empty() -> None:
+    assert cli._UNIMPLEMENTED_PHASES == {}
 
 
 @pytest.mark.parametrize(
@@ -902,6 +967,7 @@ def test_cli_unimplemented_subcommands_raise_phase_exit(
         "regrag.eval",
         "regrag.eval.metrics",
         "regrag.eval.run",
+        "regrag.serve",
     ],
 )
 def test_implemented_modules_export_public_api(module_name: str) -> None:
@@ -912,24 +978,11 @@ def test_implemented_modules_export_public_api(module_name: str) -> None:
         assert hasattr(mod, symbol), f"{module_name}.__all__ lists missing symbol {symbol!r}"
 
 
-@pytest.mark.parametrize(
-    ("module_name", "expected_phase"),
-    [
-        ("regrag.serve", "P4"),
-    ],
-)
-def test_stub_modules_expose_empty_all(module_name: str, expected_phase: str) -> None:
-    mod = importlib.import_module(module_name)
-    assert getattr(mod, "__all__", None) == []
-    assert isinstance(mod.__doc__, str)
-    assert expected_phase in mod.__doc__
-
-
 def test_phase_todo_message_content() -> None:
     with pytest.raises(SystemExit) as exc_info:
-        _phase.todo("P4", "serve")
+        _phase.todo("P5", "docker")
     message = str(exc_info.value)
     assert "regrag:" in message
-    assert "P4" in message
-    assert "serve" in message
+    assert "P5" in message
+    assert "docker" in message
     assert "see README status table" in message

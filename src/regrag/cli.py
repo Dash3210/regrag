@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from regrag import __version__, _phase
+from regrag import __version__
 from regrag.corpus.fetch import (
     DEFAULT_MANIFEST_PATH,
     DEFAULT_RAW_DIR,
@@ -41,14 +41,18 @@ from regrag.index.build import (
     build_index,
 )
 from regrag.retrieve import RetrievalError
+from regrag.serve import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    ServiceError,
+    run_server,
+)
 
-_UNIMPLEMENTED_PHASES: dict[str, str] = {
-    "serve": "P4",
-}
+_UNIMPLEMENTED_PHASES: dict[str, str] = {}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Construct the CLI argument parser with wired P1/P2/P3 and phase-gated subcommands."""
+    """Construct the CLI argument parser with wired P1/P2/P3/P4 subcommands."""
     parser = argparse.ArgumentParser(
         prog="regrag",
         description="Citation-grounded retrieval and evaluation over multi-year regulations.",
@@ -256,7 +260,59 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to pinned results JSON metadata artifact.",
     )
 
-    subparsers.add_parser("serve", help="Run citation-grounded QA API service (P4).")
+    serve_parser = subparsers.add_parser(
+        "serve",
+        help="Run citation-grounded QA API service.",
+        description="Run citation-grounded QA API service.",
+    )
+    serve_parser.add_argument(
+        "--host",
+        type=str,
+        default=DEFAULT_HOST,
+        help="Host interface to bind the API server.",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help="TCP port to bind the API server.",
+    )
+    serve_parser.add_argument(
+        "--index-dir",
+        type=Path,
+        default=DEFAULT_INDEX_DIR,
+        help="Directory containing index.sqlite and index_meta.json.",
+    )
+    serve_parser.add_argument(
+        "--manifest",
+        type=Path,
+        default=DEFAULT_MANIFEST_PATH,
+        help="Path to the corpus manifest JSON file.",
+    )
+    serve_parser.add_argument(
+        "--questions",
+        type=Path,
+        default=DEFAULT_QUESTIONS_PATH,
+        help="Path to the evaluation questions JSONL file.",
+    )
+    serve_parser.add_argument(
+        "--pinned-predictions",
+        type=Path,
+        default=DEFAULT_PINNED_PREDICTIONS_PATH,
+        help="Path to pinned predictions JSONL artifact.",
+    )
+    serve_parser.add_argument(
+        "--pinned-results",
+        type=Path,
+        default=DEFAULT_PINNED_RESULTS_PATH,
+        help="Path to pinned results JSON metadata artifact.",
+    )
+    serve_parser.add_argument(
+        "--log-level",
+        choices=["critical", "error", "warning", "info", "debug", "trace"],
+        default="info",
+        help="Uvicorn logging verbosity level.",
+    )
 
     return parser
 
@@ -376,6 +432,24 @@ def _run_gate_negative(args: argparse.Namespace) -> int:
     return 0 if neg_report.passed else 1
 
 
+def _run_serve(args: argparse.Namespace) -> int:
+    try:
+        run_server(
+            host=args.host,
+            port=args.port,
+            index_dir=args.index_dir,
+            manifest_path=args.manifest,
+            questions_path=args.questions,
+            pinned_predictions_path=args.pinned_predictions,
+            pinned_results_path=args.pinned_results,
+            log_level=args.log_level,
+        )
+    except (ServiceError, ValueError, OSError) as exc:
+        print(f"regrag serve: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point for regrag."""
     parser = build_parser()
@@ -394,9 +468,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_eval(args)
     if args.subcommand == "gate-negative":
         return _run_gate_negative(args)
+    if args.subcommand == "serve":
+        return _run_serve(args)
 
-    phase = _UNIMPLEMENTED_PHASES[args.subcommand]
-    _phase.todo(phase, args.subcommand)
+    raise RuntimeError(f"Unhandled subcommand: {args.subcommand!r}")
 
 
 __all__ = ["build_parser", "main"]

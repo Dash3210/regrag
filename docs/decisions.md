@@ -213,3 +213,51 @@
 - Alternatives rejected:
   - LangChain answer chain (`option_c_langchain`, `0.0218`): violates ADR-003's dependency contract and adds heavy abstraction layers that obscure prompt construction and deterministic citation verification.
   - Raw chunk concatenation only (`option_b_concat_only`, `0.0027`): returns noisy multi-clause dumps instead of concise verbatim spans/table rows and lacks an explicit fail-closed citation verification boundary.
+
+## ADR-013 — FastAPI Service State, Readiness Checks, and Reload Authentication
+- Status: accepted
+- Date: 2026-12-02
+- Context: Phase P4 exposes `regrag`'s citation-grounded retrieval and answer pipeline as a local FastAPI HTTP service (`src/regrag/serve.py`). The service must stay inspectable even when local `data/index/` artifacts are absent or corrupt at boot (e.g., on clean clones or before `make index`), serialize SQLite/retriever access cleanly against hot reloads, distinguish liveness from readiness, and protect hot-reload operations against unauthorized requests and corrupt index rollouts.
+- Decision: Implement a `create_app()` FastAPI application factory backed by a thread-safe `ServiceState` (`threading.RLock()` with atomic snapshot swap and deterministic `HybridRetriever.close()` on swap/shutdown), resilient degraded startup, strict readiness verification, and token-authenticated hot reload:
+  1. **Resilient degraded startup (`GET /health` vs `GET /ready`)**:
+     - `GET /health` always returns HTTP `200` (`status="ok"` when loaded, `status="degraded"` with `ready=False` when `data/index/` is absent or corrupt) with sanitized `detail` that never leaks raw OS paths or stack traces.
+     - `GET /ready` returns HTTP `200` only when the runtime is loaded, `clause_count > 0`, `index.sqlite` / `index_meta.json` / `corpus/manifest.json` exist on disk, live `manifest.json` and `index_meta.json` SHA-256 digests match loaded hashes, and a lightweight read-only SQLite probe succeeds; otherwise it returns HTTP `503` with sanitized `detail`.
+  2. **Thread-safe `ServiceState` & atomic reload**:
+     - `ServiceState` guards query execution and state transitions with `threading.RLock()` so active SQLite queries never race with a reload.
+     - On `POST /reload`, candidate artifacts are validated off the active runtime (manifest validation, `verify_index_integrity`, `manifest_sha256` parity, and pinned eval verification) before atomically swapping the active snapshot and cleanly closing the prior `HybridRetriever`.
+     - If candidate artifacts are invalid or corrupt, `POST /reload` returns sanitized HTTP `422` and rolls back cleanly while keeping the previous healthy runtime active.
+  3. **Constant-time reload authentication (`REGRAG_RELOAD_TOKEN`)**:
+     - `POST /reload` checks the `REGRAG_RELOAD_TOKEN` environment variable: if unset or blank, it fails closed with HTTP `503`.
+     - Clients authenticate via `Authorization: Bearer <token>` or `X-Reload-Token: <token>`; missing, invalid, or conflicting dual headers are rejected with HTTP `401` (`WWW-Authenticate: Bearer`) using `hmac.compare_digest` for constant-time token comparison.
+  Evaluated via `clm_decide`:
+  - Selected: `option_a_lazy_resilient_state_atomic_reload` (confidence `0.9855`)
+  - Candidate probabilities: `0.9904 / 0.0075 / 0.0022` (`option_a_lazy_resilient_state_atomic_reload=0.9904`).
+- Consequences:
+  1. Operators and container orchestrators get reliable liveness (`GET /health`) vs readiness (`GET /ready`) semantics without crash-looping when `data/index/` has not yet been built.
+  2. Atomic swap plus `422` rollback guarantees zero-downtime hot reloads that never tear down a healthy index on corrupt input, and FastAPI lifespan shutdown closes SQLite connections cleanly.
+  3. Constant-time `hmac.compare_digest` verification against `REGRAG_RELOAD_TOKEN` prevents unauthenticated reload abuse while failing closed (`503`) by default when no token is configured.
+- Alternatives rejected:
+  - Eager fail-fast startup refusing to boot when `data/index/` is absent (`0.0075`): prevents `/health`, `/eval`, `/metrics`, and the UI from running on clean clones or prior to initial indexing, and causes unnecessary container restart loops.
+  - Per-request SQLite reopening / unauthenticated in-place reload (`0.0022`): adds per-query I/O overhead, exposes reload endpoints without authentication, and risks tearing down serving state on corrupt reload artifacts.
+
+## ADR-014 — Isolated Prometheus Telemetry and Zero-CDN Static Query UI
+- Status: accepted
+- Date: 2026-12-02
+- Context: Phase P4 requires Prometheus observability (`GET /metrics`) and an interactive static query UI (`GET /`) that preserve `regrag`'s `$0` offline-first, self-contained design without external CDN dependencies, XSS exposure, high-cardinality metric explosions, or global Prometheus registry collisions across multiple `create_app()` test instances.
+- Decision: Pair an isolated per-app `prometheus_client.CollectorRegistry` on `GET /metrics` with a zero-CDN self-contained inline HTML/CSS/JS UI at `GET /`:
+  1. **Isolated Prometheus registry & strictly bounded closed-enum labels (`GET /metrics`)**:
+     - Each `create_app()` instance instantiates its own `prometheus_client.CollectorRegistry()` and serves Prometheus exposition format (`CONTENT_TYPE_LATEST`) on `GET /metrics`, avoiding process-global `REGISTRY` collisions in unit and integration tests.
+     - Every metric label is strictly closed-enum (unknown HTTP routes collapse to `"other"`; abstention reasons are allowlisted with unknown values mapped to `"other"`), covering `regrag_http_requests_total`, `regrag_http_request_duration_seconds`, `regrag_queries_total`, `regrag_query_latency_seconds`, `regrag_abstention_ratio`, `regrag_index_ready`, `regrag_index_clauses`, `regrag_eval_metric`, and `regrag_eval_gate_passed`.
+  2. **Zero-CDN self-contained static query UI (`GET /`)**:
+     - Served directly from `src/regrag/serve.py` with inline HTML/CSS/JS and zero external `<script>`, `<link>`, or `@import` URLs so the UI works 100% offline.
+     - Hardened with strict response security headers (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`) and `.textContent`-only DOM updates (no `innerHTML`) to prevent XSS when rendering regulatory clauses, answers, and citations.
+     - Interacts exclusively with same-origin endpoints (`GET /health`, `GET /eval`, `POST /query`).
+  Evaluated via `clm_decide`:
+  - Selected: `option_a_isolated_prometheus_registry_and_inline_zero_cdn_ui` (confidence `0.7960`)
+  - Candidate probabilities: `0.8640 / 0.0038 / 0.1321` (`option_a_isolated_prometheus_registry_and_inline_zero_cdn_ui=0.8640`).
+- Consequences:
+  1. Multiple `create_app()` instances run side-by-side in pytest without duplicate-collector errors, and bounded closed-enum labels prevent cardinality blowup from arbitrary request paths.
+  2. The query UI loads immediately with zero Node.js build chain, zero third-party network calls, strong CSP/clickjacking headers, and `.textContent` XSS safety.
+- Alternatives rejected:
+  - Process-global default Prometheus `REGISTRY` (`0.0038`): causes collector re-registration collisions across isolated `create_app()` test apps and mixes telemetry state across instances.
+  - Separate SPA frontend build or external CDN stylesheets/scripts (`0.1321`): violates offline-first `$0` self-containment, introduces Node/bundler toolchain overhead, and expands external supply-chain and CSP surface area.

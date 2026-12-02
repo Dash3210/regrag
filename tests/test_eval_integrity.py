@@ -1,4 +1,4 @@
-"""Repository hygiene and P0/P1/P2/P3 evaluation integrity checks."""
+"""Repository hygiene and P0/P1/P2/P3/P4 evaluation integrity checks."""
 
 from __future__ import annotations
 
@@ -268,6 +268,8 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
         "010",
         "011",
         "012",
+        "013",
+        "014",
     ):
         assert re.search(rf"^## ADR-{adr_num}\b", content, flags=re.MULTILINE), (
             f"Missing '## ADR-{adr_num}' heading in docs/decisions.md"
@@ -328,6 +330,23 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
                 "local",
                 "hosted",
                 "verify_answer_citations",
+            ),
+        ),
+        (
+            "ADR-013",
+            (
+                "Status: accepted",
+                "REGRAG_RELOAD_TOKEN",
+                "hmac.compare_digest",
+                "GET /ready",
+            ),
+        ),
+        (
+            "ADR-014",
+            (
+                "Status: accepted",
+                "CollectorRegistry",
+                "GET /metrics",
             ),
         ),
     ):
@@ -748,6 +767,9 @@ def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) ->
     assert "make index" in content, "README.md must document make index"
     assert "make eval" in content, "README.md must document make eval"
     assert "make gate-negative" in content, "README.md must document make gate-negative"
+    assert "make serve" in content, "README.md must document make serve"
+    for endpoint_path in ("/health", "/ready", "/query", "/metrics", "/eval", "/reload"):
+        assert endpoint_path in content, f"README.md must document endpoint {endpoint_path!r}"
     for mode_name in ("extractive", "local", "hosted"):
         assert mode_name in content, f"README.md must document {mode_name!r} answer mode"
     assert "docs/decisions.md" in content, "README.md must link docs/decisions.md"
