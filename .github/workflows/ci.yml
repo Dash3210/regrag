@@ -1,0 +1,210 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Quality & Pinned Evaluation Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: "pip"
+          cache-dependency-path: |
+            pyproject.toml
+            requirements.lock
+
+      - name: Install CPU-only PyTorch and project dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip setuptools
+          .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple torch==2.14.1+cpu
+          make install PYTHON=python
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run quality gate checks
+        run: make check
+
+      - name: Run deterministic pinned evaluation gate
+        run: |
+          set -euo pipefail
+          EVAL_OUTPUT="$(make eval)"
+          echo "$EVAL_OUTPUT"
+          echo "$EVAL_OUTPUT" | grep -F "GATE VERDICT: PASS"
+          .venv/bin/python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          results = json.loads(Path("src/regrag/eval/pinned_results.json").read_text(encoding="utf-8"))
+          questions_sha = hashlib.sha256(Path("src/regrag/eval/questions.jsonl").read_bytes()).hexdigest()
+          predictions_sha = hashlib.sha256(Path("src/regrag/eval/pinned_predictions.jsonl").read_bytes()).hexdigest()
+          assert results["questions_sha256"] == questions_sha, (results["questions_sha256"], questions_sha)
+          assert results["predictions_sha256"] == predictions_sha, (results["predictions_sha256"], predictions_sha)
+          assert questions_sha.startswith("50df94c5"), questions_sha
+          assert predictions_sha.startswith("c641c62e"), predictions_sha
+          assert results["gate_verdict"]["passed"] is True
+          PY
+
+      - name: Run negative-control evaluation gate
+        run: |
+          set -euo pipefail
+          NEG_OUTPUT="$(make gate-negative)"
+          echo "$NEG_OUTPUT"
+          echo "$NEG_OUTPUT" | grep -F "NEGATIVE-CONTROL GATE: PASS"
+
+      - name: Verify clean working tree
+        run: git diff --exit-code
+
+  docker:
+    name: Container Build & Runtime Smoke
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build production Docker image
+        run: make docker
+
+      - name: Verify image size ceiling, non-root UID, and CPU-only PyTorch
+        run: |
+          set -euo pipefail
+          IMAGE_SIZE_BYTES="$(docker image inspect regrag:local --format '{{.Size}}')"
+          python3 - <<PY
+          size_bytes = int("${IMAGE_SIZE_BYTES}")
+          size_mb = size_bytes / (1024 * 1024)
+          print(f"Docker image size: {size_bytes} bytes ({size_mb:.1f} MiB)")
+          assert size_bytes < 1572864000, f"Image exceeds 1500 MiB ceiling: {size_bytes}"
+          PY
+          CONTAINER_UID="$(docker run --rm regrag:local id -u)"
+          test "$CONTAINER_UID" = "10001"
+          docker run --rm regrag:local python -c "import torch; assert torch.version.cuda is None, torch.__version__"
+
+      - name: Run pinned eval and negative-control gates inside container
+        run: |
+          set -euo pipefail
+          CONTAINER_EVAL="$(docker run --rm regrag:local python -m regrag eval --mode pinned --split test)"
+          echo "$CONTAINER_EVAL"
+          echo "$CONTAINER_EVAL" | grep -F "GATE VERDICT: PASS"
+          CONTAINER_NEG="$(docker run --rm regrag:local python -m regrag gate-negative --mode pinned --split test)"
+          echo "$CONTAINER_NEG"
+          echo "$CONTAINER_NEG" | grep -F "NEGATIVE-CONTROL GATE: PASS"
+
+      - name: Verify startup refusal on tampered corpus manifest
+        run: |
+          set -euo pipefail
+          TMP_MANIFEST="$(mktemp)"
+          trap 'rm -f "$TMP_MANIFEST"' EXIT
+          printf '{"corrupt": true}\n' > "$TMP_MANIFEST"
+          chmod 0644 "$TMP_MANIFEST"
+          docker run --rm -v "$TMP_MANIFEST:/app/corpus/manifest.json:ro" regrag:local python -c "
+          from pathlib import Path
+          from regrag.corpus.fetch import ManifestError
+          from regrag.serve import ServiceError, verify_startup_environment
+          assert 'corrupt' in Path('/app/corpus/manifest.json').read_text(encoding='utf-8')
+          try:
+              verify_startup_environment()
+          except ServiceError as exc:
+              assert isinstance(exc.__cause__, ManifestError), f'Expected ManifestError cause, got {exc.__cause__!r}'
+          else:
+              raise SystemExit('ERROR: tampered manifest was not rejected')
+          "
+
+      - name: Run live container HTTP API smoke tests
+        run: |
+          set -euo pipefail
+          CONTAINER_ID="$(docker run -d --rm -p 127.0.0.1:8000:8000 -e REGRAG_RELOAD_TOKEN="ci-reload-smoke-token" regrag:local)"
+          cleanup() {
+            docker rm -f "$CONTAINER_ID" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          base = "http://127.0.0.1:8000"
+          health_data = None
+          for _ in range(30):
+              try:
+                  with urllib.request.urlopen(f"{base}/health", timeout=2) as resp:
+                      if resp.status == 200:
+                          health_data = json.loads(resp.read().decode("utf-8"))
+                          break
+              except Exception:
+                  time.sleep(0.5)
+          assert health_data is not None, "Timed out waiting for /health"
+          assert health_data["status"] == "degraded", health_data
+          assert health_data["ready"] is False, health_data
+
+          def req(method, path, body=None, headers=None):
+              data = json.dumps(body).encode("utf-8") if body is not None else None
+              hdrs = dict(headers or {})
+              if data is not None:
+                  hdrs.setdefault("Content-Type", "application/json")
+              request = urllib.request.Request(f"{base}{path}", data=data, headers=hdrs, method=method)
+              try:
+                  with urllib.request.urlopen(request, timeout=5) as resp:
+                      return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8")
+              except urllib.error.HTTPError as exc:
+                  return exc.code, dict(exc.headers.items()), exc.read().decode("utf-8")
+
+          ready_status, _, _ = req("GET", "/ready")
+          assert ready_status == 503, ready_status
+
+          ui_status, ui_headers, ui_html = req("GET", "/")
+          assert ui_status == 200, ui_status
+          lower_headers = {k.lower(): v for k, v in ui_headers.items()}
+          assert "content-security-policy" in lower_headers
+          assert "http://" not in ui_html and "https://" not in ui_html
+
+          eval_status, _, eval_body = req("GET", "/eval")
+          assert eval_status == 200, eval_status
+          eval_json = json.loads(eval_body)
+          q_sha = hashlib.sha256(Path("src/regrag/eval/questions.jsonl").read_bytes()).hexdigest()
+          p_sha = hashlib.sha256(Path("src/regrag/eval/pinned_predictions.jsonl").read_bytes()).hexdigest()
+          assert eval_json["questions_sha256"] == q_sha
+          assert eval_json["predictions_sha256"] == p_sha
+          assert eval_json["gate_verdict"]["passed"] is True
+
+          metrics_status, _, metrics_body = req("GET", "/metrics")
+          assert metrics_status == 200, metrics_status
+          assert "regrag_eval_gate_passed 1.0" in metrics_body
+
+          query_status, _, _ = req("POST", "/query", body={"question": "What is the minimum mass in 2024?"})
+          assert query_status == 503, query_status
+
+          reload_unauth, _, _ = req("POST", "/reload")
+          assert reload_unauth == 401, reload_unauth
+
+          reload_no_idx, _, _ = req(
+              "POST",
+              "/reload",
+              headers={"Authorization": "Bearer ci-reload-smoke-token"},
+          )
+          assert reload_no_idx == 422, reload_no_idx
+          PY

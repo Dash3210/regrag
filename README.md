@@ -13,7 +13,7 @@ Citation-grounded retrieval and evaluation over multi-year **FIA Formula 1 Techn
 | P2 | Hybrid Index, Retrieval & Version-Isolation Guards | Complete |
 | P3 | Three Answer Modes, 150-Question Eval Harness & Ablation Gate | Complete |
 | P4 | FastAPI Service, Static Query UI & Observability | Complete |
-| P5 | Containerisation & CI Gate | Planned |
+| P5 | Containerisation & CI Gate | Complete |
 | P6 | The Failing-Gate Pull Request | Planned |
 | P7 | Failure Taxonomy, Static Pages Report & Ship | Planned |
 
@@ -100,7 +100,7 @@ Check the installed CLI version:
 .venv\Scripts\regrag.exe version  # Windows (cmd.exe / PowerShell)
 ```
 
-Unimplemented phase targets (`make docker` in `P5`) intentionally fail loudly with the phase in which they arrive.
+Build the production container image with `make docker` (see [Containerisation & CI (`make docker`)](#containerisation--ci-make-docker) below).
 
 ## Indexing & Retrieval Configurations (P2)
 
@@ -140,7 +140,7 @@ Launch the local FastAPI citation-grounded QA service, zero-CDN static query UI,
 make serve
 ```
 
-Or invoke `regrag serve` directly (supports `--host` default `127.0.0.1`, `--port` default `8000`, `--log-level` from `critical|error|warning|info|debug|trace` default `info`, `--index-dir`, `--manifest`, `--questions`, `--pinned-predictions`, and `--pinned-results`):
+Or invoke `regrag serve` directly (supports `--host` default `127.0.0.1`, `--port` default `8000`, `--log-level` from `critical|error|warning|info|debug|trace` default `info`, `--require-index` to fail startup verification if local index artifacts are missing or invalid, `--index-dir`, `--manifest`, `--questions`, `--pinned-predictions`, and `--pinned-results`):
 
 ```sh
 .venv/bin/regrag serve --host 127.0.0.1 --port 8000 --log-level info          # Linux / macOS
@@ -164,13 +164,55 @@ Or invoke `regrag serve` directly (supports `--host` default `127.0.0.1`, `--por
 
 `POST /reload` is protected by the `REGRAG_RELOAD_TOKEN` environment variable and fails closed with HTTP `503` whenever `REGRAG_RELOAD_TOKEN` is unset or blank. When configured, callers must supply the matching token via `Authorization: Bearer <token>` or `X-Reload-Token: <token>` (compared in constant time with `hmac.compare_digest`; missing, invalid, or conflicting headers return HTTP `401`). If candidate index or manifest artifacts fail integrity verification, `POST /reload` returns HTTP `422` and keeps the existing healthy runtime active.
 
+## Containerisation & CI (`make docker`)
+
+- **Hash-pinned CPU-only lockfile ([requirements.lock](requirements.lock)):** Pins Linux CPU-only wheels (`torch==2.14.1+cpu`, zero CUDA or Triton packages) with SHA-256 hashes for compact, reproducible container builds.
+- **Hardened multi-stage image ([Dockerfile](Dockerfile)):** Digest-pinned to `python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d`, runs as non-root `UID 10001` with `HF_HOME=/app/data/cache/huggingface`, verifies dependencies and manifest integrity at build time via `verify_startup_environment()`, and never bakes HuggingFace weights or copyrighted FIA corpus indexes into image layers.
+
+Build the local production image (`DOCKER_IMAGE` defaults to `regrag:local`):
+
+```sh
+make docker
+```
+
+Run the container in degraded default mode (no mounted index; serves `/health`, `/eval`, `/metrics`, and `/`, while `/ready` returns `503`):
+
+```sh
+docker run --rm -p 8000:8000 regrag:local
+```
+
+Or mount local `./data/index` and the HuggingFace cache read-only alongside `REGRAG_RELOAD_TOKEN` and `HF_HUB_OFFLINE=1` (preventing `huggingface_hub` from attempting lockfile writes onto a read-only cache mount) for full citation-grounded serving:
+
+```sh
+docker run --rm -p 8000:8000 \
+  -e HF_HUB_OFFLINE=1 \
+  -e REGRAG_RELOAD_TOKEN="replace-with-strong-token" \
+  -v "$(pwd)/data/index:/app/data/index:ro" \
+  -v "$(pwd)/data/cache/huggingface:/app/data/cache/huggingface:ro" \
+  regrag:local
+```
+
+To fail fast at container boot if the mounted index is missing or invalid, override the default command with `--require-index`:
+
+```sh
+docker run --rm -p 8000:8000 \
+  -e HF_HUB_OFFLINE=1 \
+  -e REGRAG_RELOAD_TOKEN="replace-with-strong-token" \
+  -v "$(pwd)/data/index:/app/data/index:ro" \
+  -v "$(pwd)/data/cache/huggingface:/app/data/cache/huggingface:ro" \
+  regrag:local \
+  regrag serve --host 0.0.0.0 --port 8000 --require-index
+```
+
+- **Sequential CI gate ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs two sequential jobs (`gate` -> `docker` with `needs: gate`) under least-privilege `permissions: contents: read`, `concurrency` cancellation, and `persist-credentials: false`. `gate` pre-installs CPU-only `torch` before `make install` and executes `make check`, `make eval`, `make gate-negative`, and `git diff --exit-code`; `docker` builds the image via `make docker` and verifies non-root `UID 10001`, image size ceiling, tampered-manifest startup refusal, and live container API smoke checks.
+
 ## Corpus Licensing & Provenance
 
 The corpus comprises 4 official **FIA Formula 1 Technical & Sporting Regulations** PDFs (`fia_2024_technical`, `fia_2025_technical`, `fia_2024_sporting`, `fia_2025_sporting`; 583 pages total), pinned by exact HTTPS URL, byte size, page count, and SHA-256 digest in [corpus/manifest.json](corpus/manifest.json). `regrag fetch` verifies `%PDF-` headers, rejects HTTPS-to-HTTP redirect downgrades, and validates SHA-256 digests atomically before placing PDFs under gitignored `data/raw/`; `regrag parse` validates manifest provenance and writes deterministic JSONL outputs (`clauses.jsonl`, `pages.jsonl`, `parse_summary.json`) under gitignored `data/processed/`. Source regulation PDFs remain the property of the Fédération Internationale de l'Automobile (FIA) and are **never committed** to this repository.
 
 ## Documentation & Decisions
 
-- Architecture Decision Records (`ADR-001`–`ADR-014`, including P2 `ADR-008`–`ADR-010`, P3 `ADR-011`–`ADR-012`, and P4 `ADR-013`–`ADR-014`): [docs/decisions.md](docs/decisions.md)
+- Architecture Decision Records (`ADR-001`–`ADR-016`, including P2 `ADR-008`–`ADR-010`, P3 `ADR-011`–`ADR-012`, P4 `ADR-013`–`ADR-014`, and P5 `ADR-015`–`ADR-016`): [docs/decisions.md](docs/decisions.md)
 - Phase P0 30-Clause PDF Corpus Spike: [docs/p0-corpus-spike.md](docs/p0-corpus-spike.md)
 - Phase P1 Parse Accuracy & 30-Clause Comparison Report: [docs/p1-parse-accuracy.md](docs/p1-parse-accuracy.md)
 - Phase P2 Hybrid Index & Retrieval Verification Report: [docs/p2-index-retrieval.md](docs/p2-index-retrieval.md)

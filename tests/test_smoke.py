@@ -780,6 +780,7 @@ def test_cli_serve_forwards_flags(
             str(pinned_res),
             "--log-level",
             "debug",
+            "--require-index",
         ]
     )
     assert code == 0
@@ -792,6 +793,7 @@ def test_cli_serve_forwards_flags(
         "pinned_predictions_path": pinned_preds,
         "pinned_results_path": pinned_res,
         "log_level": "debug",
+        "require_index": True,
     }
 
 
@@ -916,7 +918,9 @@ def test_makefile_help_and_docker_phase_gate(repo_root: Path) -> None:
     assert not re.search(r"@echo[^\n]*\(P[0-9]\)", makefile_text), (
         "Makefile must not use unquoted @echo with parenthesized phase tags (breaks POSIX sh)"
     )
-    assert "todo('P5', 'docker')" in makefile_text
+    assert "DOCKER_IMAGE ?= regrag:local" in makefile_text
+    assert "docker build -t $(DOCKER_IMAGE) ." in makefile_text
+    assert "todo('P5', 'docker')" not in makefile_text
 
     make_exe = shutil.which("make")
     if make_exe is not None:
@@ -929,19 +933,8 @@ def test_makefile_help_and_docker_phase_gate(repo_root: Path) -> None:
         assert help_proc.returncode == 0, f"make help failed: {help_proc.stderr}"
         assert "regrag targets:" in help_proc.stdout
         assert "(P1)" in help_proc.stdout
+        assert "docker" in help_proc.stdout
         assert "(P5)" in help_proc.stdout
-
-        docker_proc = subprocess.run(
-            [make_exe, "-C", str(repo_root), "docker", f"PY={sys.executable}"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert docker_proc.returncode != 0
-        docker_combined = docker_proc.stdout + docker_proc.stderr
-        assert "P5" in docker_combined
-        assert "docker" in docker_combined
-        assert "is not implemented yet" in docker_combined
 
 
 def test_cli_unknown_subcommand_exits_two() -> None:
@@ -980,9 +973,9 @@ def test_implemented_modules_export_public_api(module_name: str) -> None:
 
 def test_phase_todo_message_content() -> None:
     with pytest.raises(SystemExit) as exc_info:
-        _phase.todo("P5", "docker")
+        _phase.todo("P6", "failing-pr")
     message = str(exc_info.value)
     assert "regrag:" in message
-    assert "P5" in message
-    assert "docker" in message
+    assert "P6" in message
+    assert "failing-pr" in message
     assert "see README status table" in message

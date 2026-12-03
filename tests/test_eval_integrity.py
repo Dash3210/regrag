@@ -1,4 +1,4 @@
-"""Repository hygiene and P0/P1/P2/P3/P4 evaluation integrity checks."""
+"""Repository hygiene and P0/P1/P2/P3/P4/P5 evaluation integrity checks."""
 
 from __future__ import annotations
 
@@ -270,6 +270,8 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
         "012",
         "013",
         "014",
+        "015",
+        "016",
     ):
         assert re.search(rf"^## ADR-{adr_num}\b", content, flags=re.MULTILINE), (
             f"Missing '## ADR-{adr_num}' heading in docs/decisions.md"
@@ -347,6 +349,25 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
                 "Status: accepted",
                 "CollectorRegistry",
                 "GET /metrics",
+            ),
+        ),
+        (
+            "ADR-015",
+            (
+                "Status: accepted",
+                "requirements.lock",
+                "HF_HOME",
+                "10001",
+                "verify_startup_environment",
+            ),
+        ),
+        (
+            "ADR-016",
+            (
+                "Status: accepted",
+                "ci.yml",
+                "needs: gate",
+                "10001",
             ),
         ),
     ):
@@ -768,6 +789,12 @@ def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) ->
     assert "make eval" in content, "README.md must document make eval"
     assert "make gate-negative" in content, "README.md must document make gate-negative"
     assert "make serve" in content, "README.md must document make serve"
+    assert "make docker" in content, "README.md must document make docker"
+    assert "Dockerfile" in content, "README.md must document Dockerfile"
+    assert "requirements.lock" in content, "README.md must document requirements.lock"
+    assert ".github/workflows/ci.yml" in content, (
+        "README.md must document .github/workflows/ci.yml"
+    )
     for endpoint_path in ("/health", "/ready", "/query", "/metrics", "/eval", "/reload"):
         assert endpoint_path in content, f"README.md must document endpoint {endpoint_path!r}"
     for mode_name in ("extractive", "local", "hosted"):

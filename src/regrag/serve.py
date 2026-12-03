@@ -446,7 +446,7 @@ class ServiceState:
 
     def _build_snapshot(
         self, *, verify_integrity: bool, verify_pinned_eval: bool
-    ) -> _RuntimeSnapshot:
+    ) -> tuple[_RuntimeSnapshot, EvalRunReport | None]:
         if not self.manifest_path.is_file():
             raise _SanitizedLoadError("Corpus manifest is unavailable.")
         try:
@@ -498,6 +498,7 @@ class ServiceState:
             logger.warning("Failed hashing index metadata: %s", exc)
             raise _SanitizedLoadError("Retrieval index metadata is unreadable.") from exc
 
+        eval_report: EvalRunReport | None = None
         if verify_pinned_eval:
             try:
                 eval_report = run_eval(
@@ -513,7 +514,6 @@ class ServiceState:
                 raise _SanitizedLoadError(
                     "Pinned evaluation artifacts failed integrity verification."
                 ) from exc
-            self._metrics.record_eval(eval_report)
 
         retriever: HybridRetriever | None = None
         try:
@@ -535,7 +535,7 @@ class ServiceState:
             raise _SanitizedLoadError("Retrieval runtime failed to initialize.") from exc
 
         loaded_at_utc = datetime.now(timezone.utc).isoformat()
-        return _RuntimeSnapshot(
+        snapshot = _RuntimeSnapshot(
             retriever=retriever,
             answer_engine=answer_engine,
             index_schema_version=schema_version,
@@ -551,6 +551,7 @@ class ServiceState:
             available_doc_types=retriever.available_doc_types,
             loaded_at_utc=loaded_at_utc,
         )
+        return snapshot, eval_report
 
     def initialize(self) -> None:
         """Load the initial runtime snapshot if available, entering degraded mode on failure."""
@@ -558,7 +559,7 @@ class ServiceState:
             if self._closed or self._snapshot is not None:
                 return
             try:
-                snapshot = self._build_snapshot(
+                snapshot, _eval_report = self._build_snapshot(
                     verify_integrity=self._verify_integrity,
                     verify_pinned_eval=False,
                 )
@@ -771,7 +772,9 @@ class ServiceState:
 
     def reload(self) -> ReloadResponse:
         """Validate manifest, index integrity, and pinned eval, then atomically swap runtime."""
-        new_snapshot = self._build_snapshot(verify_integrity=True, verify_pinned_eval=True)
+        new_snapshot, eval_report = self._build_snapshot(
+            verify_integrity=True, verify_pinned_eval=True
+        )
         old_snapshot: _RuntimeSnapshot | None = None
         with self._lock:
             if self._closed:
@@ -781,6 +784,8 @@ class ServiceState:
             self._snapshot = new_snapshot
             self._last_error = None
             self._metrics.record_index_status(ready=True, clause_count=new_snapshot.clause_count)
+            if eval_report is not None:
+                self._metrics.record_eval(eval_report)
 
         if old_snapshot is not None:
             old_snapshot.retriever.close()
@@ -1440,6 +1445,69 @@ def create_app(
     return app
 
 
+def verify_startup_environment(
+    *,
+    index_dir: Path | str = DEFAULT_INDEX_DIR,
+    manifest_path: Path | str = DEFAULT_MANIFEST_PATH,
+    questions_path: Path | str = DEFAULT_QUESTIONS_PATH,
+    pinned_predictions_path: Path | str = DEFAULT_PINNED_PREDICTIONS_PATH,
+    pinned_results_path: Path | str = DEFAULT_PINNED_RESULTS_PATH,
+    require_index: bool = False,
+) -> dict[str, Any]:
+    """Validate corpus manifest, pinned evaluation gate, and optional/required index integrity."""
+    m_path = Path(manifest_path)
+    if not m_path.is_file():
+        raise ServiceError("Corpus manifest is missing.")
+    try:
+        load_manifest(m_path)
+        manifest_sha256 = compute_sha256(m_path)
+    except (ManifestError, OSError) as exc:
+        raise ServiceError("Corpus manifest validation failed.") from exc
+
+    idx_dir = Path(index_dir)
+    try:
+        eval_report = run_eval(
+            questions_path=questions_path,
+            index_dir=idx_dir,
+            pinned_predictions_path=pinned_predictions_path,
+            pinned_results_path=pinned_results_path,
+            mode="pinned",
+            split="test",
+        )
+    except (EvalError, OSError, ValueError) as exc:
+        raise ServiceError("Pinned evaluation verification failed.") from exc
+
+    if not eval_report.gate_verdict.passed:
+        raise ServiceError("Pinned evaluation gate failed.")
+
+    sqlite_path = idx_dir / "index.sqlite"
+    meta_path = idx_dir / "index_meta.json"
+    has_index_artifacts = sqlite_path.exists() or meta_path.exists()
+    index_verified = False
+    clause_count = 0
+
+    if require_index or has_index_artifacts:
+        try:
+            index_report = verify_index_integrity(idx_dir)
+        except (IndexIntegrityError, OSError, ValueError) as exc:
+            raise ServiceError("Retrieval index integrity verification failed.") from exc
+        if index_report.manifest_sha256 != manifest_sha256:
+            raise ServiceError("Retrieval index manifest_sha256 does not match corpus manifest.")
+        if index_report.clause_count <= 0:
+            raise ServiceError("Retrieval index contains zero clauses.")
+        index_verified = True
+        clause_count = index_report.clause_count
+
+    return {
+        "manifest_sha256": manifest_sha256,
+        "questions_sha256": eval_report.questions_sha256,
+        "predictions_sha256": eval_report.predictions_sha256,
+        "eval_gate_passed": True,
+        "index_verified": index_verified,
+        "clause_count": clause_count,
+    }
+
+
 def run_server(
     *,
     host: str = DEFAULT_HOST,
@@ -1450,6 +1518,8 @@ def run_server(
     pinned_predictions_path: Path | str = DEFAULT_PINNED_PREDICTIONS_PATH,
     pinned_results_path: Path | str = DEFAULT_PINNED_RESULTS_PATH,
     log_level: str = "info",
+    require_index: bool = False,
+    verify_startup: bool = True,
 ) -> None:
     """Validate server bind parameters and launch the FastAPI app via uvicorn."""
     if not isinstance(host, str) or not host.strip():
@@ -1464,6 +1534,16 @@ def run_server(
             f"log_level must be one of {sorted(_VALID_LOG_LEVELS)}, got {log_level!r}"
         )
     clean_log_level = log_level.strip().lower()
+
+    if verify_startup:
+        verify_startup_environment(
+            index_dir=index_dir,
+            manifest_path=manifest_path,
+            questions_path=questions_path,
+            pinned_predictions_path=pinned_predictions_path,
+            pinned_results_path=pinned_results_path,
+            require_index=require_index,
+        )
 
     app = create_app(
         index_dir=index_dir,
@@ -1492,4 +1572,5 @@ __all__ = [
     "ServiceState",
     "create_app",
     "run_server",
+    "verify_startup_environment",
 ]

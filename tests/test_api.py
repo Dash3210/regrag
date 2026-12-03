@@ -51,6 +51,7 @@ from regrag.serve import (
     ServiceState,
     create_app,
     run_server,
+    verify_startup_environment,
 )
 
 
@@ -444,6 +445,7 @@ def test_public_exports_and_constants() -> None:
         "ServiceState",
         "create_app",
         "run_server",
+        "verify_startup_environment",
     }
     assert expected.issubset(set(serve_mod.__all__))
     assert DEFAULT_HOST == "127.0.0.1"
@@ -1276,3 +1278,268 @@ def test_run_server_delegates_to_uvicorn(
     assert captured["log_level"] == "warning"
     assert captured["app"].title == "regrag"
     captured["app"].state.service_state.close()
+
+
+def test_verify_startup_environment_success_and_failure_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Clean pass without index when require_index=False
+    corpus_only = tmp_path / "no_index"
+    index_dir, manifest_path, _enc, _rer = _write_synthetic_corpus(corpus_only)
+    q_path, p_path, r_path = _copy_pinned_eval(corpus_only)
+    absent_index = corpus_only / "absent_index"
+
+    info_no_idx = verify_startup_environment(
+        index_dir=absent_index,
+        manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
+        require_index=False,
+    )
+    assert info_no_idx["eval_gate_passed"] is True
+    assert info_no_idx["index_verified"] is False
+    assert info_no_idx["clause_count"] == 0
+    assert info_no_idx["manifest_sha256"] == hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    assert info_no_idx["questions_sha256"] == hashlib.sha256(q_path.read_bytes()).hexdigest()
+    assert info_no_idx["predictions_sha256"] == hashlib.sha256(p_path.read_bytes()).hexdigest()
+
+    # 2. Missing required index fails when require_index=True
+    with pytest.raises(ServiceError, match="index"):
+        verify_startup_environment(
+            index_dir=absent_index,
+            manifest_path=manifest_path,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+            require_index=True,
+        )
+
+    # 3. Clean pass with matching index (both require_index=False and require_index=True)
+    for req_idx in (False, True):
+        info_with_idx = verify_startup_environment(
+            index_dir=index_dir,
+            manifest_path=manifest_path,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+            require_index=req_idx,
+        )
+        assert info_with_idx["eval_gate_passed"] is True
+        assert info_with_idx["index_verified"] is True
+        assert info_with_idx["clause_count"] == 5
+
+    # 4. Fails on missing or invalid manifest
+    missing_manifest = tmp_path / "missing_manifest.json"
+    with pytest.raises(ServiceError, match="manifest"):
+        verify_startup_environment(
+            index_dir=absent_index,
+            manifest_path=missing_manifest,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+        )
+
+    bad_manifest = tmp_path / "bad_manifest.json"
+    bad_manifest.write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(ServiceError, match="manifest"):
+        verify_startup_environment(
+            index_dir=absent_index,
+            manifest_path=bad_manifest,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+        )
+
+    # 5. Fails on manifest digest mismatch against index
+    other_dir = tmp_path / "other_manifest"
+    _other_idx, other_manifest, _, _ = _write_synthetic_corpus(other_dir)
+    other_payload = json.loads(other_manifest.read_text(encoding="utf-8"))
+    other_payload["corpus_name"] = "mismatched-corpus-name"
+    other_manifest.write_text(json.dumps(other_payload) + "\n", encoding="utf-8")
+    with pytest.raises(ServiceError, match="manifest_sha256"):
+        verify_startup_environment(
+            index_dir=index_dir,
+            manifest_path=other_manifest,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+            require_index=True,
+        )
+
+    # 6. Fails on corrupt index (even with require_index=False when artifacts exist)
+    corrupt_dir = tmp_path / "corrupt_idx"
+    c_idx, c_man, _, _ = _write_synthetic_corpus(corrupt_dir)
+    c_q, c_p, c_r = _copy_pinned_eval(corrupt_dir)
+    (c_idx / "index_meta.json").write_text("{broken", encoding="utf-8")
+    with pytest.raises(ServiceError, match="index"):
+        verify_startup_environment(
+            index_dir=c_idx,
+            manifest_path=c_man,
+            questions_path=c_q,
+            pinned_predictions_path=c_p,
+            pinned_results_path=c_r,
+            require_index=False,
+        )
+
+    # 7. Fails on tampered pinned predictions
+    saved_preds = p_path.read_bytes()
+    p_path.write_bytes(saved_preds + b" ")
+    with pytest.raises(ServiceError, match="Pinned evaluation"):
+        verify_startup_environment(
+            index_dir=absent_index,
+            manifest_path=manifest_path,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+        )
+    p_path.write_bytes(saved_preds)
+
+    # 8. Fails when pinned evaluation gate verdict is False
+    passing_report = run_eval(
+        questions_path=q_path,
+        index_dir=absent_index,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
+        mode="pinned",
+        split="test",
+    )
+    failing_verdict = type(passing_report.gate_verdict)(
+        passed=False,
+        candidate_config=passing_report.gate_verdict.candidate_config,
+        baseline_config=passing_report.gate_verdict.baseline_config,
+        split=passing_report.gate_verdict.split,
+        checks=passing_report.gate_verdict.checks,
+        summary="GATE VERDICT: FAIL",
+    )
+    failing_report = type(passing_report)(
+        mode=passing_report.mode,
+        split=passing_report.split,
+        questions_count=passing_report.questions_count,
+        questions_sha256=passing_report.questions_sha256,
+        predictions_sha256=passing_report.predictions_sha256,
+        metrics_by_config=passing_report.metrics_by_config,
+        gate_verdict=failing_verdict,
+        duration_s=passing_report.duration_s,
+    )
+    monkeypatch.setattr(serve_mod, "run_eval", lambda **_kwargs: failing_report)
+    with pytest.raises(ServiceError, match="gate failed"):
+        verify_startup_environment(
+            index_dir=absent_index,
+            manifest_path=manifest_path,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+        )
+
+
+def test_run_server_startup_verification_controls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index_dir, manifest_path, _enc, _rer = _write_synthetic_corpus(tmp_path)
+    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+
+    uvicorn_called = False
+
+    def _fake_uvicorn_run(app: Any, *, host: str, port: int, log_level: str) -> None:
+        nonlocal uvicorn_called
+        del host, port, log_level
+        uvicorn_called = True
+        app.state.service_state.close()
+
+    monkeypatch.setattr(serve_mod.uvicorn, "run", _fake_uvicorn_run)
+
+    # verify_startup=True rejects missing required index before uvicorn.run
+    with pytest.raises(ServiceError):
+        run_server(
+            index_dir=tmp_path / "missing_index",
+            manifest_path=manifest_path,
+            questions_path=q_path,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+            require_index=True,
+            verify_startup=True,
+        )
+    assert uvicorn_called is False
+
+    # verify_startup=False bypasses startup verification and starts uvicorn
+    run_server(
+        index_dir=index_dir,
+        manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
+        require_index=True,
+        verify_startup=False,
+    )
+    assert uvicorn_called is True
+
+
+def test_failed_reload_does_not_mutate_eval_metrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
+    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    token = "metrics-isolation-token"
+    monkeypatch.setenv(RELOAD_TOKEN_ENV, token)
+
+    app = create_app(
+        index_dir=index_dir,
+        manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
+        encoder=encoder,
+        reranker=reranker,
+    )
+    state: ServiceState = app.state.service_state
+
+    with TestClient(app) as client:
+        before_metrics = {
+            f.name: f for f in text_string_to_metric_families(client.get("/metrics").text)
+        }
+        assert before_metrics["regrag_eval_gate_passed"].samples[0].value == 1.0
+
+        # Simulate run_eval returning a failing report during reload, followed by HybridRetriever
+        # raising so reload fails AFTER eval ran: Prometheus eval gauges must remain untouched.
+        passing_report = run_eval(
+            questions_path=q_path,
+            index_dir=index_dir,
+            pinned_predictions_path=p_path,
+            pinned_results_path=r_path,
+            mode="pinned",
+            split="test",
+        )
+        failing_verdict = type(passing_report.gate_verdict)(
+            passed=False,
+            candidate_config=passing_report.gate_verdict.candidate_config,
+            baseline_config=passing_report.gate_verdict.baseline_config,
+            split=passing_report.gate_verdict.split,
+            checks=passing_report.gate_verdict.checks,
+            summary="GATE VERDICT: FAIL",
+        )
+        failing_report = type(passing_report)(
+            mode=passing_report.mode,
+            split=passing_report.split,
+            questions_count=passing_report.questions_count,
+            questions_sha256=passing_report.questions_sha256,
+            predictions_sha256=passing_report.predictions_sha256,
+            metrics_by_config=passing_report.metrics_by_config,
+            gate_verdict=failing_verdict,
+            duration_s=passing_report.duration_s,
+        )
+
+        monkeypatch.setattr(serve_mod, "run_eval", lambda **_kwargs: failing_report)
+
+        def _boom_retriever(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("retriever construction failed")
+
+        monkeypatch.setattr(serve_mod, "HybridRetriever", _boom_retriever)
+        resp = client.post("/reload", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 422
+
+        after_metrics = {
+            f.name: f for f in text_string_to_metric_families(client.get("/metrics").text)
+        }
+        assert after_metrics["regrag_eval_gate_passed"].samples[0].value == 1.0
+        assert state._snapshot is not None

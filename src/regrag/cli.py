@@ -313,6 +313,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="info",
         help="Uvicorn logging verbosity level.",
     )
+    serve_parser.add_argument(
+        "--require-index",
+        action="store_true",
+        help="Fail startup verification if local index artifacts are missing or invalid.",
+    )
 
     return parser
 
@@ -443,6 +448,7 @@ def _run_serve(args: argparse.Namespace) -> int:
             pinned_predictions_path=args.pinned_predictions,
             pinned_results_path=args.pinned_results,
             log_level=args.log_level,
+            require_index=args.require_index,
         )
     except (ServiceError, ValueError, OSError) as exc:
         print(f"regrag serve: {exc}", file=sys.stderr)

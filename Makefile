@@ -8,6 +8,7 @@ PYTHON ?= python3
 PY ?= .venv/bin/python
 endif
 
+DOCKER_IMAGE ?= regrag:local
 EMPTY :=
 
 .PHONY: help install corpus index eval gate-negative test lint typecheck eval-integrity check serve docker clean
@@ -67,7 +68,7 @@ serve:
 	"$(PY)" -m regrag serve
 
 docker:
-	"$(PY)" -c "from regrag._phase import todo; todo('P5', 'docker')"
+	docker build -t $(DOCKER_IMAGE) .
 
 clean:
 	"$(PYTHON)" -c "import glob, os, shutil; [shutil.rmtree(p, ignore_errors=True) for p in ['.venv', '.pytest_cache', '.mypy_cache', '.ruff_cache', 'build', 'dist', 'htmlcov', *glob.glob('src/*.egg-info'), *glob.glob('*.egg-info')]]; [os.remove(f) for f in glob.glob('**/*.pyc', recursive=True)]; [shutil.rmtree(d, ignore_errors=True) for d in glob.glob('**/__pycache__', recursive=True)]; [os.remove(f) for f in ['.coverage', 'coverage.xml'] if os.path.exists(f)]"

@@ -261,3 +261,56 @@
 - Alternatives rejected:
   - Process-global default Prometheus `REGISTRY` (`0.0038`): causes collector re-registration collisions across isolated `create_app()` test apps and mixes telemetry state across instances.
   - Separate SPA frontend build or external CDN stylesheets/scripts (`0.1321`): violates offline-first `$0` self-containment, introduces Node/bundler toolchain overhead, and expands external supply-chain and CSP surface area.
+
+## ADR-015 — Container Embedding-Cache Strategy and CPU-Slim Digest-Pinned Image
+- Status: accepted
+- Date: 2026-12-03
+- Context: Phase P5 packages `regrag`'s FastAPI service into a reproducible, hardened production Docker image. Naive Python ML container builds pull multi-gigabyte CUDA/Triton `torch` wheels, float mutable base tags, run as `root`, or bake HuggingFace model weights and copyrighted FIA regulation artifacts directly into image layers, inflating image size and violating corpus redistribution boundaries.
+- Decision: Build a multi-stage, digest-pinned, non-root CPU-only container image that mounts model caches and index artifacts at runtime rather than baking them into image layers:
+  1. **Digest-pinned multi-stage base image & non-root runtime (`UID 10001`)**:
+     - Pin both builder and runtime stages in `Dockerfile` to `python:3.10-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d`.
+     - Create an isolated virtual environment in the builder stage and copy only the runtime venv, package metadata, and pinned corpus/eval artifacts into the minimal runtime stage owned by non-root `UID 10001`.
+  2. **Hash-pinned CPU-only `requirements.lock`**:
+     - Lock Linux CPU-only dependencies in `requirements.lock` using `torch==2.14.1+cpu` with SHA-256 wheel hashes and zero CUDA or Triton packages, keeping the image compact and supply-chain verifiable.
+  3. **Volume-mounted model cache (`HF_HOME`) and `data/index/`**:
+     - Configure `HF_HOME=/app/data/cache/huggingface` and mount both the HuggingFace embedding/reranker cache and `data/index/` as runtime volumes (read-only `:ro` recommended for serving, paired with `-e HF_HUB_OFFLINE=1` so `huggingface_hub` does not attempt lockfile writes onto a read-only cache mount) — never baking model weights or copyrighted FIA corpus PDFs/indexes into container image layers.
+  4. **Build-time startup verification and resilient degraded boot (refining `ADR-013`)**:
+     - Execute `verify_startup_environment()` during `docker build` (and in `run_server()` at CLI boot) to fail fast if required packages, corpus manifest integrity, or pinned evaluation assets are missing or tampered.
+     - Refine `ADR-013`'s degraded-boot contract at the CLI/container boundary: `create_app()` still boots degraded if `data/index/` is absent or corrupt (`GET /health` returns `200` with `status="degraded"`, `GET /ready` returns `503`), whereas `run_server()` and build-time `verify_startup_environment()` permit degraded startup when `data/index/` is absent (`require_index=False`) yet fail fast if present index artifacts are corrupt (with `regrag serve --require-index` also failing fast when `data/index/` is absent).
+  Evaluated via `clm_decide`:
+  - Selected: `option_a_mount_hf_cache_and_index_volume_cpu_slim` (confidence `0.9216`)
+  - Candidate probabilities: `0.9477 / 0.0362 / 0.0161` (`option_a_mount_hf_cache_and_index_volume_cpu_slim=0.9477`).
+- Consequences:
+  1. Eliminating CUDA/Triton wheels and keeping weights/indexes out of image layers keeps the production image compact, fast to pull/build, and compliant with FIA corpus licensing boundaries.
+  2. Digest-pinned `python:3.10-slim`, hash-pinned `requirements.lock`, build-time `verify_startup_environment()`, and non-root `UID 10001` execution harden the container supply chain and runtime blast radius.
+  3. Operators can inspect `/health`, `/eval`, `/metrics`, and `/` immediately on an unmounted container or mount `./data/index` and `./data/cache/huggingface` read-only with `-e HF_HUB_OFFLINE=1` for full serving.
+- Alternatives rejected:
+  - Baking HuggingFace embedding/reranker weights into image layers (`0.0362`): bloats image layers, couples model refreshes to image rebuilds, and introduces network flakiness during `docker build`.
+  - Shipping CUDA-enabled PyTorch wheels or baking `data/index/` into the image (`0.0161`): adds gigabytes of unused GPU binaries on CPU deployments and risks redistributing copyrighted FIA regulatory text inside container layers.
+
+## ADR-016 — Sequential Hardened CI Gate and Container Smoke Workflow
+- Status: accepted
+- Date: 2026-12-03
+- Context: Phase P5 requires an automated GitHub Actions CI gate (`.github/workflows/ci.yml`) that validates code quality, unit/integrity tests, deterministic pinned evaluation metrics, negative-control rejection, and the production Docker container on every push and pull request without wasting runner minutes, leaking credentials, or allowing silent working-tree drift.
+- Decision: Implement a sequential two-job, least-privilege workflow in `.github/workflows/ci.yml` (`gate` -> `docker` with `needs: gate`):
+  1. **Hardened workflow defaults**:
+     - Restrict workflow permissions to `permissions: contents: read`.
+     - Enable `concurrency` cancellation (`cancel-in-progress: true`) per ref/workflow so superseded commits do not queue redundant builds.
+     - Checkout repositories with `persist-credentials: false` to prevent token leakage into build steps or Docker contexts.
+  2. **`gate` job (quality, evaluation, and clean-tree verification)**:
+     - Pre-install CPU-only `torch` into `.venv` before running `make install` so Linux CI runners avoid downloading multi-gigabyte CUDA wheels.
+     - Run `make check` (`lint`, `typecheck`, `test`, `eval-integrity`), `make eval` (clean-clone pinned SHA-256 verification and live metric/gate recomputation), `make gate-negative` (mandatory negative-control rejection checks), and `git diff --exit-code` to guarantee zero unintended repository mutations.
+  3. **`docker` job (`needs: gate`, container build and smoke verification)**:
+     - Runs strictly after `gate` succeeds, building the image via `make docker`.
+     - Verifies non-root runtime execution (`UID 10001`), CPU-only PyTorch (`torch.version.cuda is None`), pinned evaluation/negative-control gates inside the container, and an image size ceiling (`< 1500 MiB`) to catch accidental CUDA or weight/corpus bloat.
+     - Verifies tampered `corpus/manifest.json` startup refusal by mounting a corrupt manifest made readable (`chmod 0644`) to non-root `UID 10001` and asserting `verify_startup_environment()` raises `ManifestError` schema rejection, then runs live container API smoke tests against `/health`, `/ready`, `/`, `/eval`, `/metrics`, `/query`, and `/reload` with `REGRAG_RELOAD_TOKEN` set (exercising unauthenticated `401` -> authenticated `422` missing-index rejection, complementing `tests/test_api.py`'s unset-token `503` fail-closed test).
+  Evaluated via `clm_decide`:
+  - Selected: `option_b_sequential_docker_after_gate` (confidence `0.7363`)
+  - Candidate probabilities: `0.8242 / 0.1749 / 0.0009` (`option_b_sequential_docker_after_gate=0.8242`).
+- Consequences:
+  1. Gating `docker` behind `needs: gate` avoids expensive container builds on failing lint, type, test, or evaluation commits while still delivering full end-to-end container smoke coverage on green code.
+  2. Least-privilege permissions (`contents: read`), `persist-credentials: false`, and `concurrency` cancellation harden the CI supply chain and keep runner utilization predictable.
+  3. Enforcing non-root `UID 10001`, image size limits, tampered-manifest refusal, and live HTTP smoke checks in CI prevents container regressions from merging silently.
+- Alternatives rejected:
+  - Parallel `gate` and `docker` jobs (`0.1749`): burns Docker build minutes on commits that fail fast lint, mypy, pytest, or evaluation gate checks.
+  - Skipping container smoke checks in CI or running only static Dockerfile linting (`0.0009`): fails to verify non-root runtime behavior, tampered-manifest refusal, and live HTTP endpoint health inside the built image.
