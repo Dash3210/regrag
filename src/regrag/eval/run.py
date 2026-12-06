@@ -201,7 +201,7 @@ def _collect_live_predictions(
         )
 
         for q in questions:
-            rerank_result: RetrievalResult | None = None
+            bm25_clause_result: RetrievalResult | None = None
             for cfg in VALID_CONFIGS:
                 cfg_typed: RetrievalConfig = cfg  # type: ignore[assignment]
                 ret_res = active_retriever.retrieve(
@@ -212,18 +212,18 @@ def _collect_live_predictions(
                     doc_type=q.doc_type,
                 )
                 preds_by_config[cfg].append(_prediction_from_retrieval(q, ret_res))
-                if cfg == "hybrid_rerank":
-                    rerank_result = ret_res
+                if cfg == "bm25_clause":
+                    bm25_clause_result = ret_res
 
-            assert rerank_result is not None
+            assert bm25_clause_result is not None
             ans_res = active_engine.answer(
                 q.question,
                 mode="extractive",
-                config="hybrid_rerank",
+                config="bm25_clause",
                 top_k=5,
                 year=q.year,
                 doc_type=q.doc_type,
-                retrieval_result=rerank_result,
+                retrieval_result=bm25_clause_result,
             )
             preds_by_config["extractive"].append(
                 QuestionPrediction(
@@ -231,13 +231,15 @@ def _collect_live_predictions(
                     config="extractive",
                     abstained=ans_res.abstained,
                     abstention_reason=ans_res.abstention_reason,
-                    retrieved_chunk_ids=tuple(h.chunk_id for h in rerank_result.hits),
-                    retrieved_clause_ids=tuple(h.clause_id for h in rerank_result.hits),
-                    retrieved_doc_ids=tuple(h.doc_id for h in rerank_result.hits),
-                    retrieved_years=tuple(h.year for h in rerank_result.hits),
-                    retrieved_section_kinds=tuple(h.section_kind for h in rerank_result.hits),
+                    retrieved_chunk_ids=tuple(h.chunk_id for h in bm25_clause_result.hits),
+                    retrieved_clause_ids=tuple(h.clause_id for h in bm25_clause_result.hits),
+                    retrieved_doc_ids=tuple(h.doc_id for h in bm25_clause_result.hits),
+                    retrieved_years=tuple(h.year for h in bm25_clause_result.hits),
+                    retrieved_section_kinds=tuple(
+                        h.section_kind for h in bm25_clause_result.hits
+                    ),
                     retrieved_page_ranges=tuple(
-                        (h.page_start, h.page_end) for h in rerank_result.hits
+                        (h.page_start, h.page_end) for h in bm25_clause_result.hits
                     ),
                     retrieved_fixed_matched_gold_ids=(),
                     cited_chunk_ids=tuple(c.chunk_id for c in ans_res.citations),
@@ -249,7 +251,7 @@ def _collect_live_predictions(
                         () if ans_res.abstained else extract_numeric_candidates(ans_res.answer)
                     ),
                     answer_text=None,
-                    latency_ms=float(rerank_result.latency_ms + ans_res.latency_ms),
+                    latency_ms=float(bm25_clause_result.latency_ms + ans_res.latency_ms),
                     cost_usd=float(ans_res.cost_usd),
                 )
             )
