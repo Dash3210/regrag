@@ -46,8 +46,14 @@ jobs:
       - name: Run deterministic pinned evaluation gate
         run: |
           set -euo pipefail
-          EVAL_OUTPUT="$(make eval)"
+          set +e
+          EVAL_OUTPUT="$(make eval 2>&1)"
+          RC=$?
+          set -e
           echo "$EVAL_OUTPUT"
+          if [ "$RC" -ne 0 ]; then
+            exit "$RC"
+          fi
           echo "$EVAL_OUTPUT" | grep -F "GATE VERDICT: PASS"
           .venv/bin/python - <<'PY'
           import hashlib

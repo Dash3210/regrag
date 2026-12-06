@@ -225,6 +225,20 @@ def test_github_ci_workflow_structure_and_security(repo_root: Path) -> None:
     ):
         assert token in gate_scripts, f"CI gate job missing required step/check: {token!r}"
 
+    eval_steps = [
+        step
+        for step in gate_job["steps"]
+        if step.get("name") == "Run deterministic pinned evaluation gate"
+    ]
+    assert len(eval_steps) == 1, "Expected exactly one pinned evaluation gate step"
+    eval_run = str(eval_steps[0].get("run", ""))
+    assert "RC=$?" in eval_run
+    assert 'echo "$EVAL_OUTPUT"' in eval_run
+    assert 'exit "$RC"' in eval_run
+    assert eval_run.index("RC=$?") < eval_run.index('echo "$EVAL_OUTPUT"') < eval_run.index(
+        'exit "$RC"'
+    ), "Pinned evaluation gate step must capture RC=$? and print EVAL_OUTPUT before exiting"
+
     docker_job = jobs["docker"]
     assert docker_job["needs"] == "gate"
     assert docker_job["runs-on"] == "ubuntu-latest"
