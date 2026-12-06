@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>regrag — Citation-Grounded Multi-Year Regulatory RAG Evaluation Report</title>
+  <meta name="description" content="Zero-CDN static evaluation report and failure taxonomy for regrag on FIA F1 2024/2025 Technical &amp; Sporting Regulations (6,704 clauses, 150 questions, 120 held-out test).">
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --ink: #0f172a;
+      --ink-muted: #475569;
+      --border: #cbd5e1;
+      --border-soft: #e2e8f0;
+      --accent: #0f4c81;
+      --accent-soft: #e0f2fe;
+      --pass-bg: #dcfce7;
+      --pass-ink: #14532d;
+      --fail-bg: #fee2e2;
+      --fail-ink: #7f1d1d;
+      --warn-bg: #fef3c7;
+      --warn-ink: #78350f;
+      --focus: #1d4ed8;
+      --radius: 10px;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: 2px;
+    }
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.875em;
+      background: var(--surface-alt);
+      padding: 0.12em 0.35em;
+      border-radius: 4px;
+      word-break: break-word;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--ink);
+      color: #ffffff;
+      padding: 0.75rem 1.25rem;
+      z-index: 100;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .skip-link:focus { left: 1rem; top: 1rem; border-radius: 6px; }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+
+    header.hero {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 2.25rem 0 1.75rem;
+    }
+    .eyebrow {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--pass-ink);
+      background: var(--pass-bg);
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      margin-bottom: 0.75rem;
+    }
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.65rem, 3vw, 2.35rem);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 0 0 1.25rem;
+      color: var(--ink-muted);
+      max-width: 78ch;
+      font-size: 1.02rem;
+    }
+    .link-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      margin-bottom: 1.5rem;
+    }
+    .ext-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 38px;
+      padding: 0.35rem 0.8rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    @media (hover: hover) {
+      .ext-link:hover { background: var(--surface-alt); border-color: var(--accent); }
+    }
+    .ext-link-fail {
+      border-color: #fca5a5;
+      background: #fef2f2;
+      color: var(--fail-ink);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 0.85rem;
+    }
+    .kpi-card {
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius);
+      padding: 0.9rem 1rem;
+    }
+    .kpi-card-pass {
+      background: #f0fdf4;
+      border-color: #86efac;
+    }
+    .kpi-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-muted);
+      margin: 0 0 0.25rem;
+    }
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 1.25rem;
+      font-weight: 800;
+      color: var(--ink);
+      margin: 0 0 0.2rem;
+    }
+    .kpi-card-pass .kpi-value { color: var(--pass-ink); }
+    .kpi-delta {
+      font-size: 0.82rem;
+      color: var(--ink-muted);
+      margin: 0;
+    }
+
+    nav.toc {
+      background: var(--surface-alt);
+      border-bottom: 1px solid var(--border-soft);
+      padding: 0.65rem 0;
+    }
+    nav.toc ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem 1.1rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    nav.toc a {
+      display: inline-block;
+      padding: 0.25rem 0;
+      text-decoration: none;
+      color: var(--ink);
+    }
+    @media (hover: hover) {
+      nav.toc a:hover { color: var(--accent); text-decoration: underline; }
+    }
+
+    main { padding: 2rem 0 3.5rem; }
+    section.report-section {
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      border-radius: var(--radius);
+      padding: 1.5rem 1.5rem 1.75rem;
+      margin-bottom: 1.75rem;
+      scroll-margin-top: 1.25rem;
+    }
+    h2 {
+      margin: 0 0 0.45rem;
+      font-size: 1.35rem;
+      letter-spacing: -0.015em;
+      border-bottom: 1px solid var(--border-soft);
+      padding-bottom: 0.45rem;
+    }
+    .section-lead {
+      margin: 0 0 1.15rem;
+      color: var(--ink-muted);
+      max-width: 82ch;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      margin: 1rem 0 1.25rem;
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      text-align: left;
+    }
+    th, td {
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid var(--border-soft);
+      vertical-align: top;
+    }
+    thead th {
+      background: var(--surface-alt);
+      font-weight: 700;
+      white-space: nowrap;
+      color: var(--ink);
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tr.row-shipped {
+      background: #eff6ff;
+      font-weight: 600;
+    }
+
+    .badge-pass, .badge-fail {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 800;
+      padding: 0.15rem 0.5rem;
+      border-radius: 6px;
+    }
+    .badge-pass { background: var(--pass-bg); color: var(--pass-ink); }
+    .badge-fail { background: var(--fail-bg); color: var(--fail-ink); }
+
+    .chart-card {
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 0.85rem;
+      margin-top: 1rem;
+    }
+    .chart-svg { width: 100%; height: auto; display: block; }
+    .svg-grid { stroke: #e2e8f0; stroke-width: 1; }
+    .svg-axis { fill: #475569; font-size: 11px; font-family: var(--font-mono); }
+    .svg-legend { fill: #0f172a; font-size: 12px; font-weight: 600; font-family: var(--font-sans); }
+    .svg-val { fill: #334155; font-size: 9.5px; font-family: var(--font-mono); font-weight: 600; }
+    .svg-xlabel { fill: #334155; font-size: 11.5px; font-family: var(--font-mono); }
+    .svg-xlabel-strong { fill: #0f4c81; font-size: 11.5px; font-family: var(--font-mono); font-weight: 800; }
+    .svg-highlight { fill: #eff6ff; stroke: #93c5fd; stroke-width: 1; }
+    .svg-tlabel { fill: #0f172a; font-size: 11.5px; font-family: var(--font-mono); }
+    .svg-track { fill: #f1f5f9; }
+    .svg-tval { fill: #0f172a; font-size: 11.5px; font-family: var(--font-mono); font-weight: 700; }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+    .compare-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem 1.15rem;
+      background: var(--bg);
+    }
+    .compare-card h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1.02rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .compare-card ul {
+      margin: 0.5rem 0 0;
+      padding-left: 1.2rem;
+      font-size: 0.92rem;
+    }
+    .compare-card li { margin-bottom: 0.3rem; }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin: 1rem 0 0.75rem;
+    }
+    .filter-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 0.45rem 0.75rem;
+      min-height: 38px;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    @media (hover: hover) {
+      .filter-btn:hover { background: var(--surface-alt); border-color: var(--accent); }
+    }
+    .filter-btn[aria-pressed="true"] {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    .explorer-status {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      margin: 0 0 1rem;
+    }
+
+    .explorer-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 0.9rem;
+    }
+    .failure-card {
+      border: 1px solid var(--border-soft);
+      border-left: 4px solid var(--accent);
+      border-radius: 8px;
+      padding: 1rem 1.15rem;
+      background: var(--bg);
+    }
+    .failure-card[hidden] { display: none; }
+    .card-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      margin-bottom: 0.5rem;
+    }
+    .qid-pill {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 0.82rem;
+      background: var(--ink);
+      color: #ffffff;
+      padding: 0.15rem 0.5rem;
+      border-radius: 6px;
+    }
+    .bucket-pill {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 0.78rem;
+      background: var(--accent-soft);
+      color: #0c4a6e;
+      padding: 0.15rem 0.5rem;
+      border-radius: 6px;
+    }
+    .meta-pill {
+      font-size: 0.82rem;
+      color: var(--ink-muted);
+    }
+    .card-q {
+      margin: 0 0 0.75rem;
+      font-size: 1rem;
+      line-height: 1.45;
+      color: var(--ink);
+    }
+    .card-dl {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 0.5rem 1rem;
+      margin: 0 0 0.65rem;
+      font-size: 0.86rem;
+    }
+    .card-dl dt {
+      font-weight: 700;
+      color: var(--ink-muted);
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    .card-dl dd { margin: 0.15rem 0 0; }
+    .card-note {
+      margin: 0;
+      font-size: 0.8rem;
+      color: var(--ink-muted);
+    }
+
+    .blindspot-list {
+      margin: 0.75rem 0 1.25rem;
+      padding-left: 1.25rem;
+    }
+    .blindspot-list li { margin-bottom: 0.55rem; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 1.5rem 0;
+      font-size: 0.88rem;
+      color: var(--ink-muted);
+    }
+    footer p { margin: 0.25rem 0; }
+
+    @media (max-width: 640px) {
+      section.report-section { padding: 1.1rem 1rem 1.25rem; }
+      header.hero { padding: 1.5rem 0 1.25rem; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <header class="hero">
+    <div class="container">
+      <span class="eyebrow">GATE VERDICT: PASS 6/6 · ZERO-CDN STATIC REPORT</span>
+      <h1>regrag — Citation-Grounded Multi-Year Regulatory RAG Evaluation Report</h1>
+      <p class="subtitle">
+        Deterministic offline evaluation and mutually exclusive failure taxonomy over the
+        <strong>FIA F1 2024/2025 Technical &amp; Sporting Regulations</strong> corpus
+        (<code>6,704</code> clauses, <code>150</code> hand-verified questions: <code>30 dev</code> / <code>120 held-out test</code>).
+      </p>
+
+      <div class="link-row">
+        <a class="ext-link" href="https://github.com/Dash3210/regrag">GitHub Repository</a>
+        <a class="ext-link ext-link-fail" href="https://github.com/Dash3210/regrag/pull/1">Open Failing-Gate PR #1</a>
+        <a class="ext-link ext-link-fail" href="https://github.com/Dash3210/regrag/actions/runs/47686078065">Red PR CI Run (#47686078065)</a>
+        <a class="ext-link" href="https://github.com/Dash3210/regrag/blob/main/MODEL_CARD.md">MODEL_CARD.md</a>
+        <a class="ext-link" href="https://github.com/Dash3210/regrag/blob/main/docs/failures.md">docs/failures.md</a>
+        <a class="ext-link" href="https://github.com/Dash3210/regrag/blob/main/docs/decisions.md">docs/decisions.md</a>
+      </div>
+
+      <div class="kpi-grid" aria-label="Key evaluation metrics">
+        <div class="kpi-card kpi-card-pass">
+          <p class="kpi-label">Gate Verdict (ADR-011)</p>
+          <p class="kpi-value">PASS 6/6</p>
+          <p class="kpi-delta">held-out test (n=120)</p>
+        </div>
+        <div class="kpi-card">
+          <p class="kpi-label">nDCG@10</p>
+          <p class="kpi-value">0.748</p>
+          <p class="kpi-delta">+0.179 vs bm25_fixed</p>
+        </div>
+        <div class="kpi-card">
+          <p class="kpi-label">Citation Recall</p>
+          <p class="kpi-value">0.726</p>
+          <p class="kpi-delta">+0.293 vs bm25_fixed</p>
+        </div>
+        <div class="kpi-card">
+          <p class="kpi-label">Version Confusion</p>
+          <p class="kpi-value">0.000</p>
+          <p class="kpi-delta">0 / 90 explicit-year</p>
+        </div>
+        <div class="kpi-card">
+          <p class="kpi-label">Abstention P / R</p>
+          <p class="kpi-value">0.760 / 0.950</p>
+          <p class="kpi-delta">19 / 20 unanswerable</p>
+        </div>
+        <div class="kpi-card">
+          <p class="kpi-label">Extractive Cost</p>
+          <p class="kpi-value">$0.00 / 1k</p>
+          <p class="kpi-delta">692.4 ms/q CPU-only</p>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="Report sections">
+    <div class="container">
+      <ul>
+        <li><a href="#ablation">1. Held-Out Ablation (n=120)</a></li>
+        <li><a href="#gates">2. Pre-Registered Gate &amp; PR #1 Proof</a></li>
+        <li><a href="#taxonomy">3. Failure Taxonomy (43 / 120)</a></li>
+        <li><a href="#explorer">4. Verbatim Failure Explorer (24)</a></li>
+        <li><a href="#provenance">5. Blind Spots &amp; Provenance</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <main id="main-content" class="container">
+    <section id="ablation" class="report-section">
+      <h2>1. Held-Out <code>test</code> (<code>n=120</code>) 6-Config Ablation</h2>
+      <p class="section-lead">
+        All six pipeline stages evaluated deterministically from pinned predictions on the held-out <code>test</code> split
+        (100 answerable, 20 unanswerable, 34 numeric). Moving from fixed-window BM25 to clause-aware hybrid retrieval,
+        cross-encoder reranking, and sentence-level extractive citation lifts <code>nDCG@10</code> by <strong>+0.179</strong>
+        and <code>citation_recall</code> by <strong>+0.293</strong> at <strong>$0.00/1k</strong> API cost.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Config</th>
+              <th scope="col">recall@5</th>
+              <th scope="col">nDCG@10</th>
+              <th scope="col">citation P / R</th>
+              <th scope="col">numeric acc</th>
+              <th scope="col">abstain P / R</th>
+              <th scope="col">ver conf</th>
+              <th scope="col">ms/q</th>
+              <th scope="col">$/1k</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>bm25_fixed</code></td><td>0.624</td><td>0.569</td><td>0.280 / 0.432</td><td>0.559</td><td>0.929 / 0.650</td><td>0.000</td><td>10.3</td><td>$0.00</td></tr><tr><td><code>bm25_clause</code></td><td>0.752</td><td>0.669</td><td>0.375 / 0.589</td><td>0.735</td><td>0.929 / 0.650</td><td>0.000</td><td>24.0</td><td>$0.00</td></tr><tr><td><code>dense_clause</code></td><td>0.791</td><td>0.740</td><td>0.450 / 0.693</td><td>0.794</td><td>0.929 / 0.650</td><td>0.000</td><td>21.3</td><td>$0.00</td></tr><tr><td><code>hybrid_rrf</code></td><td>0.791</td><td>0.741</td><td>0.465 / 0.721</td><td>0.824</td><td>0.929 / 0.650</td><td>0.000</td><td>47.9</td><td>$0.00</td></tr><tr><td><code>hybrid_rerank</code></td><td>0.804</td><td>0.748</td><td>0.455 / 0.726</td><td>0.765</td><td>0.760 / 0.950</td><td>0.000</td><td>692.1</td><td>$0.00</td></tr><tr class="row-shipped"><td><code>extractive</code></td><td>0.804</td><td>0.748</td><td>0.565 / 0.726</td><td>0.647</td><td>0.760 / 0.950</td><td>0.000</td><td>692.4</td><td>$0.00</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="chart-card">
+        <svg viewBox="0 0 920 340" class="chart-svg" role="img" aria-label="Grouped bar chart of recall@5, nDCG@10, citation recall, and numeric exact match across 6 evaluation configurations on held-out test split (n=120)">
+<title>Held-Out Test (n=120) 6-Config Ablation Metrics</title>
+<desc>Grouped bar chart comparing bm25_fixed, bm25_clause, dense_clause, hybrid_rrf, hybrid_rerank, and extractive across recall@5, nDCG@10, citation_recall, and numeric_exact_match.</desc>
+<rect x="54" y="12" width="12" height="12" rx="2" fill="#0f4c81" />
+<text x="72" y="22" class="svg-legend">recall@5</text>
+<rect x="219" y="12" width="12" height="12" rx="2" fill="#0d9488" />
+<text x="237" y="22" class="svg-legend">nDCG@10</text>
+<rect x="384" y="12" width="12" height="12" rx="2" fill="#d97706" />
+<text x="402" y="22" class="svg-legend">citation_recall</text>
+<rect x="549" y="12" width="12" height="12" rx="2" fill="#6d28d9" />
+<text x="567" y="22" class="svg-legend">numeric_exact_match</text>
+<line x1="54" y1="284.0" x2="896" y2="284.0" class="svg-grid" />
+<text x="46" y="288.0" text-anchor="end" class="svg-axis">0.0</text>
+<line x1="54" y1="236.8" x2="896" y2="236.8" class="svg-grid" />
+<text x="46" y="240.8" text-anchor="end" class="svg-axis">0.2</text>
+<line x1="54" y1="189.6" x2="896" y2="189.6" class="svg-grid" />
+<text x="46" y="193.6" text-anchor="end" class="svg-axis">0.4</text>
+<line x1="54" y1="142.4" x2="896" y2="142.4" class="svg-grid" />
+<text x="46" y="146.4" text-anchor="end" class="svg-axis">0.6</text>
+<line x1="54" y1="95.2" x2="896" y2="95.2" class="svg-grid" />
+<text x="46" y="99.2" text-anchor="end" class="svg-axis">0.8</text>
+<line x1="54" y1="48.0" x2="896" y2="48.0" class="svg-grid" />
+<text x="46" y="52.0" text-anchor="end" class="svg-axis">1.0</text>
+<rect x="74.2" y="136.7" width="22" height="147.3" rx="2" fill="#0f4c81"><title>bm25_fixed recall@5: 0.624</title></rect>
+<text x="85.2" y="132.7" text-anchor="middle" class="svg-val">0.62</text>
+<rect x="100.2" y="149.7" width="22" height="134.3" rx="2" fill="#0d9488"><title>bm25_fixed nDCG@10: 0.569</title></rect>
+<text x="111.2" y="145.7" text-anchor="middle" class="svg-val">0.57</text>
+<rect x="126.2" y="182.0" width="22" height="102.0" rx="2" fill="#d97706"><title>bm25_fixed citation_recall: 0.432</title></rect>
+<text x="137.2" y="178.0" text-anchor="middle" class="svg-val">0.43</text>
+<rect x="152.2" y="152.1" width="22" height="131.9" rx="2" fill="#6d28d9"><title>bm25_fixed numeric_exact_match: 0.559</title></rect>
+<text x="163.2" y="148.1" text-anchor="middle" class="svg-val">0.56</text>
+<text x="124.2" y="316" text-anchor="middle" class="svg-xlabel">bm25_fixed</text>
+<rect x="214.5" y="106.5" width="22" height="177.5" rx="2" fill="#0f4c81"><title>bm25_clause recall@5: 0.752</title></rect>
+<text x="225.5" y="102.5" text-anchor="middle" class="svg-val">0.75</text>
+<rect x="240.5" y="126.1" width="22" height="157.9" rx="2" fill="#0d9488"><title>bm25_clause nDCG@10: 0.669</title></rect>
+<text x="251.5" y="122.1" text-anchor="middle" class="svg-val">0.67</text>
+<rect x="266.5" y="145.0" width="22" height="139.0" rx="2" fill="#d97706"><title>bm25_clause citation_recall: 0.589</title></rect>
+<text x="277.5" y="141.0" text-anchor="middle" class="svg-val">0.59</text>
+<rect x="292.5" y="110.5" width="22" height="173.5" rx="2" fill="#6d28d9"><title>bm25_clause numeric_exact_match: 0.735</title></rect>
+<text x="303.5" y="106.5" text-anchor="middle" class="svg-val">0.74</text>
+<text x="264.5" y="316" text-anchor="middle" class="svg-xlabel">bm25_clause</text>
+<rect x="354.8" y="97.3" width="22" height="186.7" rx="2" fill="#0f4c81"><title>dense_clause recall@5: 0.791</title></rect>
+<text x="365.8" y="93.3" text-anchor="middle" class="svg-val">0.79</text>
+<rect x="380.8" y="109.4" width="22" height="174.6" rx="2" fill="#0d9488"><title>dense_clause nDCG@10: 0.740</title></rect>
+<text x="391.8" y="105.4" text-anchor="middle" class="svg-val">0.74</text>
+<rect x="406.8" y="120.5" width="22" height="163.5" rx="2" fill="#d97706"><title>dense_clause citation_recall: 0.693</title></rect>
+<text x="417.8" y="116.5" text-anchor="middle" class="svg-val">0.69</text>
+<rect x="432.8" y="96.6" width="22" height="187.4" rx="2" fill="#6d28d9"><title>dense_clause numeric_exact_match: 0.794</title></rect>
+<text x="443.8" y="92.6" text-anchor="middle" class="svg-val">0.79</text>
+<text x="404.8" y="316" text-anchor="middle" class="svg-xlabel">dense_clause</text>
+<rect x="495.2" y="97.3" width="22" height="186.7" rx="2" fill="#0f4c81"><title>hybrid_rrf recall@5: 0.791</title></rect>
+<text x="506.2" y="93.3" text-anchor="middle" class="svg-val">0.79</text>
+<rect x="521.2" y="109.1" width="22" height="174.9" rx="2" fill="#0d9488"><title>hybrid_rrf nDCG@10: 0.741</title></rect>
+<text x="532.2" y="105.1" text-anchor="middle" class="svg-val">0.74</text>
+<rect x="547.2" y="113.8" width="22" height="170.2" rx="2" fill="#d97706"><title>hybrid_rrf citation_recall: 0.721</title></rect>
+<text x="558.2" y="109.8" text-anchor="middle" class="svg-val">0.72</text>
+<rect x="573.2" y="89.5" width="22" height="194.5" rx="2" fill="#6d28d9"><title>hybrid_rrf numeric_exact_match: 0.824</title></rect>
+<text x="584.2" y="85.5" text-anchor="middle" class="svg-val">0.82</text>
+<text x="545.2" y="316" text-anchor="middle" class="svg-xlabel">hybrid_rrf</text>
+<rect x="635.5" y="94.3" width="22" height="189.7" rx="2" fill="#0f4c81"><title>hybrid_rerank recall@5: 0.804</title></rect>
+<text x="646.5" y="90.3" text-anchor="middle" class="svg-val">0.80</text>
+<rect x="661.5" y="107.5" width="22" height="176.5" rx="2" fill="#0d9488"><title>hybrid_rerank nDCG@10: 0.748</title></rect>
+<text x="672.5" y="103.5" text-anchor="middle" class="svg-val">0.75</text>
+<rect x="687.5" y="112.7" width="22" height="171.3" rx="2" fill="#d97706"><title>hybrid_rerank citation_recall: 0.726</title></rect>
+<text x="698.5" y="108.7" text-anchor="middle" class="svg-val">0.73</text>
+<rect x="713.5" y="103.5" width="22" height="180.5" rx="2" fill="#6d28d9"><title>hybrid_rerank numeric_exact_match: 0.765</title></rect>
+<text x="724.5" y="99.5" text-anchor="middle" class="svg-val">0.76</text>
+<text x="685.5" y="316" text-anchor="middle" class="svg-xlabel">hybrid_rerank</text>
+<rect x="761.7" y="42" width="128.3" height="248" rx="6" class="svg-highlight" />
+<rect x="775.8" y="94.3" width="22" height="189.7" rx="2" fill="#0f4c81"><title>extractive recall@5: 0.804</title></rect>
+<text x="786.8" y="90.3" text-anchor="middle" class="svg-val">0.80</text>
+<rect x="801.8" y="107.5" width="22" height="176.5" rx="2" fill="#0d9488"><title>extractive nDCG@10: 0.748</title></rect>
+<text x="812.8" y="103.5" text-anchor="middle" class="svg-val">0.75</text>
+<rect x="827.8" y="112.7" width="22" height="171.3" rx="2" fill="#d97706"><title>extractive citation_recall: 0.726</title></rect>
+<text x="838.8" y="108.7" text-anchor="middle" class="svg-val">0.73</text>
+<rect x="853.8" y="131.3" width="22" height="152.7" rx="2" fill="#6d28d9"><title>extractive numeric_exact_match: 0.647</title></rect>
+<text x="864.8" y="127.3" text-anchor="middle" class="svg-val">0.65</text>
+<text x="825.8" y="316" text-anchor="middle" class="svg-xlabel-strong">extractive</text>
+</svg>
+      </div>
+    </section>
+
+    <section id="gates" class="report-section">
+      <h2>2. Pre-Registered Gate Verdict (<code>ADR-011</code>) &amp; Failing-Gate PR #1 Proof</h2>
+      <p class="section-lead">
+        Thresholds were frozen before running the held-out <code>test</code> split under <code>ADR-011</code>.
+        On <code>main</code>, <code>extractive</code> passes <strong>6 / 6</strong> gates. To prove the CI gate is a live
+        regression breaker rather than rubber-stamp theater, open PR #1 (<code>demo/p6-failing-eval-gate</code>) degrades
+        the candidate to <code>bm25_clause</code>: lint, types, and unit tests stay green while <code>make eval</code> fails red.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Gate Check</th>
+              <th scope="col">Status</th>
+              <th scope="col">Actual (<code>test</code>)</th>
+              <th scope="col">Threshold</th>
+              <th scope="col">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ndcg_gain_vs_baseline</code></td><td><span class="badge-pass">PASS</span></td><td><code>+0.1791</code></td><td><code>&gt;= 0.0800</code></td><td>0.7482 - 0.5691 = +0.1791</td></tr><tr><td><code>citation_recall_gain_vs_baseline</code></td><td><span class="badge-pass">PASS</span></td><td><code>+0.2933</code></td><td><code>&gt;= 0.0800</code></td><td>0.7258 - 0.4325 = +0.2933</td></tr><tr><td><code>version_confusion_rate</code></td><td><span class="badge-pass">PASS</span></td><td><code>0.0000</code></td><td><code>&lt;= 0.0000</code></td><td>0 / 90 explicit-year answerable queries</td></tr><tr><td><code>abstention_quality</code></td><td><span class="badge-pass">PASS</span></td><td><code>P 0.760 / R 0.950</code></td><td><code>P &gt;= 0.75, R &gt;= 0.80</code></td><td>19 / 20 unanswerable abstained</td></tr><tr><td><code>citation_precision</code></td><td><span class="badge-pass">PASS</span></td><td><code>0.5650</code></td><td><code>&gt;= 0.5000</code></td><td>+0.110 vs hybrid_rerank</td></tr><tr><td><code>numeric_exact_match</code></td><td><span class="badge-pass">PASS</span></td><td><code>0.6471</code></td><td><code>&gt;= 0.5000</code></td><td>22 / 34 numeric test items</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="compare-grid">
+        <div class="compare-card">
+          <h3><span><code>main</code> (<code>extractive</code>)</span><span class="badge-pass">PASS 6/6</span></h3>
+          <ul>
+            <li><code>make check</code>: <strong>GREEN</strong> (ruff, mypy, pytest)</li>
+            <li><code>make eval</code>: <strong>GREEN</strong> (6/6 ADR-011 checks pass)</li>
+            <li><code>abstention_quality</code>: <code>P=0.7600</code>, <code>R=0.9500</code></li>
+            <li><code>citation_precision</code>: <code>0.5650 (&gt;= 0.50)</code></li>
+          </ul>
+        </div>
+        <div class="compare-card">
+          <h3><span>PR #1 (<code>bm25_clause</code>)</span><span class="badge-fail">FAIL 4/6</span></h3>
+          <ul>
+            <li><code>make check</code>: <strong>GREEN</strong> (code quality unaffected)</li>
+            <li><code>make eval</code>: <strong>RED</strong> (<a href="https://github.com/Dash3210/regrag/actions/runs/47686078065">CI Run #47686078065</a>)</li>
+            <li><code>abstention_quality</code>: <code>R=0.6500 &lt; 0.80</code> (FAIL)</li>
+            <li><code>citation_precision</code>: <code>0.4750 &lt; 0.50</code> (FAIL)</li>
+            <li>Branch: <a href="https://github.com/Dash3210/regrag/pull/1">PR #1 <code>demo/p6-failing-eval-gate</code></a></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="taxonomy" class="report-section">
+      <h2>3. Mutually Exclusive Failure Taxonomy (<code>43 / 120</code> Failed Held-Out <code>test</code> Items)</h2>
+      <p class="section-lead">
+        Every held-out <code>test</code> question where <code>extractive</code> missed any gold citation, missed an expected
+        numeric value/unit, falsely abstained on an answerable question, or answered an unanswerable question is assigned to
+        exactly one mutually exclusive root-cause bucket (<code>43 / 120</code> = <code>35.8%</code> non-perfect items;
+        <code>77 / 120</code> = <code>64.2%</code> exact pass).
+      </p>
+
+      <div class="chart-card">
+        <svg viewBox="0 0 920 326" class="chart-svg" role="img" aria-label="Horizontal bar chart of 43 failed held-out test items partitioned into 9 mutually exclusive failure buckets">
+<title>Mutually Exclusive Failure Taxonomy (43 / 120 Held-Out Test Items)</title>
+<desc>Horizontal bar chart showing failure counts across all 9 buckets: cross_ref_multi_gold_partial (13), rerank_or_citation_selection_miss (6), snippet_numeric_extraction_miss (6), rerank_false_abstention (5), retrieval_miss_not_in_top5 (5), version_comparison_partial (4), definitional_multi_gold_partial (2), rule_false_abstention (1), and false_answer_on_unanswerable (1).</desc>
+<text x="278" y="32" text-anchor="end" class="svg-tlabel">cross_ref_multi_gold_partial</text>
+<rect x="290" y="18" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="18" width="534.0" height="20" rx="3" fill="#0f4c81"><title>cross_ref_multi_gold_partial: 13 of 43 (30.2%)</title></rect>
+<text x="832.0" y="32" class="svg-tval">13 (30.2%)</text>
+<text x="278" y="64" text-anchor="end" class="svg-tlabel">rerank_or_citation_selection_miss</text>
+<rect x="290" y="50" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="50" width="246.5" height="20" rx="3" fill="#1d4ed8"><title>rerank_or_citation_selection_miss: 6 of 43 (14.0%)</title></rect>
+<text x="544.5" y="64" class="svg-tval">6 (14.0%)</text>
+<text x="278" y="96" text-anchor="end" class="svg-tlabel">snippet_numeric_extraction_miss</text>
+<rect x="290" y="82" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="82" width="246.5" height="20" rx="3" fill="#6d28d9"><title>snippet_numeric_extraction_miss: 6 of 43 (14.0%)</title></rect>
+<text x="544.5" y="96" class="svg-tval">6 (14.0%)</text>
+<text x="278" y="128" text-anchor="end" class="svg-tlabel">rerank_false_abstention</text>
+<rect x="290" y="114" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="114" width="205.4" height="20" rx="3" fill="#b45309"><title>rerank_false_abstention: 5 of 43 (11.6%)</title></rect>
+<text x="503.4" y="128" class="svg-tval">5 (11.6%)</text>
+<text x="278" y="160" text-anchor="end" class="svg-tlabel">retrieval_miss_not_in_top5</text>
+<rect x="290" y="146" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="146" width="205.4" height="20" rx="3" fill="#0d9488"><title>retrieval_miss_not_in_top5: 5 of 43 (11.6%)</title></rect>
+<text x="503.4" y="160" class="svg-tval">5 (11.6%)</text>
+<text x="278" y="192" text-anchor="end" class="svg-tlabel">version_comparison_partial</text>
+<rect x="290" y="178" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="178" width="164.3" height="20" rx="3" fill="#0369a1"><title>version_comparison_partial: 4 of 43 (9.3%)</title></rect>
+<text x="462.3" y="192" class="svg-tval">4 (9.3%)</text>
+<text x="278" y="224" text-anchor="end" class="svg-tlabel">definitional_multi_gold_partial</text>
+<rect x="290" y="210" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="210" width="82.2" height="20" rx="3" fill="#4338ca"><title>definitional_multi_gold_partial: 2 of 43 (4.7%)</title></rect>
+<text x="380.2" y="224" class="svg-tval">2 (4.7%)</text>
+<text x="278" y="256" text-anchor="end" class="svg-tlabel">rule_false_abstention</text>
+<rect x="290" y="242" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="242" width="41.1" height="20" rx="3" fill="#c2410c"><title>rule_false_abstention: 1 of 43 (2.3%)</title></rect>
+<text x="339.1" y="256" class="svg-tval">1 (2.3%)</text>
+<text x="278" y="288" text-anchor="end" class="svg-tlabel">false_answer_on_unanswerable</text>
+<rect x="290" y="274" width="534" height="20" rx="3" class="svg-track" />
+<rect x="290" y="274" width="41.1" height="20" rx="3" fill="#b91c1c"><title>false_answer_on_unanswerable: 1 of 43 (2.3%)</title></rect>
+<text x="339.1" y="288" class="svg-tval">1 (2.3%)</text>
+</svg>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Failure Bucket</th>
+              <th scope="col">Count</th>
+              <th scope="col">% of 43</th>
+              <th scope="col">% of 120</th>
+              <th scope="col">Root Cause</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>cross_ref_multi_gold_partial</code></td><td>13</td><td>30.2%</td><td>10.8%</td><td>Procedural cross-reference questions requiring 2+ clauses where extractive answers cite one gold clause but miss the linked clause (often due to the top-2 citation budget).</td></tr><tr><td><code>rerank_or_citation_selection_miss</code></td><td>6</td><td>14.0%</td><td>5.0%</td><td>Gold clause appears in top-5 retrieval candidates, but the cross-encoder reranker or top-2 citation selector ranks a neighboring clause ahead of it.</td></tr><tr><td><code>snippet_numeric_extraction_miss</code></td><td>6</td><td>14.0%</td><td>5.0%</td><td>Gold clause is cited, but sentence-level extractive snippet truncation omits the clause sentence carrying the expected numeric value/unit.</td></tr><tr><td><code>rerank_false_abstention</code></td><td>5</td><td>11.6%</td><td>4.2%</td><td>Answerable regulatory question abstained with low_retrieval_score because the cross-encoder top score fell below the conservative abstention threshold.</td></tr><tr><td><code>retrieval_miss_not_in_top5</code></td><td>5</td><td>11.6%</td><td>4.2%</td><td>Gold clause was not surfaced within the top-5 hybrid retrieval candidates (e.g., dense sub-clause tables or rare phrasing).</td></tr><tr><td><code>version_comparison_partial</code></td><td>4</td><td>9.3%</td><td>3.3%</td><td>Multi-year 2024 vs 2025 comparison question where one year&#x27;s gold clause is cited while the counterpart year&#x27;s clause is displaced by a sibling.</td></tr><tr><td><code>definitional_multi_gold_partial</code></td><td>2</td><td>4.7%</td><td>1.7%</td><td>Compound definitional question spanning two clauses where one definition is cited and the second falls outside the top-2 citations.</td></tr><tr><td><code>rule_false_abstention</code></td><td>1</td><td>2.3%</td><td>0.8%</td><td>Answerable regulatory question rejected by the pre-retrieval non_regulatory_query heuristic.</td></tr><tr><td><code>false_answer_on_unanswerable</code></td><td>1</td><td>2.3%</td><td>0.8%</td><td>Out-of-scope unanswerable question (Concorde Agreement prize money) that cleared the rerank threshold via superficially similar appendix wording.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="explorer" class="report-section">
+      <h2>4. Interactive Verbatim Failure Explorer (<code>24</code> Verbatim Examples)</h2>
+      <p class="section-lead">
+        24 verbatim failure records extracted directly from <code>src/regrag/eval/questions.jsonl</code> and
+        <code>src/regrag/eval/pinned_predictions.jsonl</code> covering all 9 taxonomy buckets. Only question prompts,
+        clause/chunk IDs, abstention reasons, and numeric fields are shown — zero copyrighted FIA PDF prose is reproduced.
+      </p>
+
+      <div class="filter-bar" role="group" aria-label="Filter failure examples by taxonomy bucket">
+        <button type="button" class="filter-btn" data-bucket="all" aria-pressed="true">All (24)</button><button type="button" class="filter-btn" data-bucket="cross_ref_multi_gold_partial" aria-pressed="false">cross_ref_multi_gold_partial (5)</button><button type="button" class="filter-btn" data-bucket="rerank_or_citation_selection_miss" aria-pressed="false">rerank_or_citation_selection_miss (3)</button><button type="button" class="filter-btn" data-bucket="snippet_numeric_extraction_miss" aria-pressed="false">snippet_numeric_extraction_miss (4)</button><button type="button" class="filter-btn" data-bucket="rerank_false_abstention" aria-pressed="false">rerank_false_abstention (3)</button><button type="button" class="filter-btn" data-bucket="retrieval_miss_not_in_top5" aria-pressed="false">retrieval_miss_not_in_top5 (3)</button><button type="button" class="filter-btn" data-bucket="version_comparison_partial" aria-pressed="false">version_comparison_partial (2)</button><button type="button" class="filter-btn" data-bucket="definitional_multi_gold_partial" aria-pressed="false">definitional_multi_gold_partial (2)</button><button type="button" class="filter-btn" data-bucket="rule_false_abstention" aria-pressed="false">rule_false_abstention (1)</button><button type="button" class="filter-btn" data-bucket="false_answer_on_unanswerable" aria-pressed="false">false_answer_on_unanswerable (1)</button>
+      </div>
+      <p id="explorer-status" class="explorer-status" role="status" aria-live="polite">
+        Showing 24 of 24 verbatim failure examples (filter: all)
+      </p>
+
+      <div class="explorer-grid" id="explorer-grid">
+        <article class="failure-card" data-bucket="cross_ref_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q097</span>
+    <span class="bucket-pill">cross_ref_multi_gold_partial</span>
+    <span class="meta-pill">procedural_cross_ref · 2024 · technical</span>
+  </div>
+  <h3 class="card-q">Under the 2024 braking regulations, how is the rear brake control system integrated into the dual-circuit brake layout?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::11.1.1, fia_2024_technical::normative::11.6</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_technical::normative::11.6(a), fia_2024_technical::normative::11.6</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_technical::normative::11.6(a), fia_2024_technical::normative::11.1.1, fia_2024_technical::normative::11.6, fia_2024_technical::normative::11.6(b), fia_2024_technical::normative::11.1.2</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>11.6</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Cross-Ref Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="cross_ref_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q098</span>
+    <span class="bucket-pill">cross_ref_multi_gold_partial</span>
+    <span class="meta-pill">procedural_cross_ref · 2024 · technical</span>
+  </div>
+  <h3 class="card-q">In 2024, which laminate specification must the anti-intrusion panels on the survival cell sides follow?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::12.3.1, fia_2024_technical::normative::15.6.2</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_technical::normative::12.3.1, fia_2024_technical::normative::12.2.5(f)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_technical::normative::12.3.1, fia_2024_technical::normative::12.2.5(f), fia_2024_technical::normative::12.3.1(b), fia_2024_technical::normative::12.3.2, fia_2024_technical::normative::12.3</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Cross-Ref Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="cross_ref_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q103</span>
+    <span class="bucket-pill">cross_ref_multi_gold_partial</span>
+    <span class="meta-pill">procedural_cross_ref · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">Where may components of the driver cooling system be packaged inside internal cockpit or side structure volumes in 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::14.6.6, fia_2025_technical::normative::12.3.5, fia_2025_technical::normative::12.5.4</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::normative::14.6.6, fia_2025_technical::normative::14.6.9</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::normative::14.6.6, fia_2025_technical::normative::12.3.5(vii), fia_2025_technical::normative::12.5.4(b), fia_2025_technical::normative::12.5.4(a), fia_2025_technical::normative::14.6.9</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>50 mm</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Cross-Ref Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="cross_ref_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q104</span>
+    <span class="bucket-pill">cross_ref_multi_gold_partial</span>
+    <span class="meta-pill">procedural_cross_ref · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">How is energy stored exclusively for the Driver Cooling System treated relative to Non-ERS Energy Stores in 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::14.6.2, fia_2025_technical::normative::5.3.2</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::normative::14.6.2, fia_2025_technical::normative::14.6.9</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::normative::14.6.2, fia_2025_technical::normative::14.6.1(b), fia_2025_technical::normative::5.3.7, fia_2025_technical::normative::14.6.1(a), fia_2025_technical::normative::14.6.9</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Cross-Ref Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="cross_ref_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q107</span>
+    <span class="bucket-pill">cross_ref_multi_gold_partial</span>
+    <span class="meta-pill">procedural_cross_ref · 2025 · sporting</span>
+  </div>
+  <h3 class="card-q">What does presenting a car for initial scrutineering legally signify in 2025, and what is the submission deadline before P1?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_sporting::normative::3.3, fia_2025_sporting::normative::31.1</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_sporting::normative::31.1</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_sporting::normative::31.1, fia_2025_sporting::normative::3.3, fia_2025_sporting::normative::31.4, fia_2025_sporting::normative::32.4(a), fia_2025_sporting::normative::31.4(b)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>31.1, 4 h, 2 h</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Cross-Ref Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rerank_or_citation_selection_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q041</span>
+    <span class="bucket-pill">rerank_or_citation_selection_miss</span>
+    <span class="meta-pill">numeric · 2024 · technical</span>
+  </div>
+  <h3 class="card-q">What is the minimum permitted mass of the MGU-K in the 2024 Formula 1 Technical Regulations?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::5.3.3</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_technical::normative::4.1, fia_2024_technical::normative::5.3.4</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_technical::normative::4.1, fia_2024_technical::normative::5.3.4, fia_2024_technical::normative::5.3.3, fia_2024_technical::normative::5.5.1, fia_2024_technical::normative::5.13.6</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>7 kg</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>4.1, 798 kg, 14, 3</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rerank / Citation Selection Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rerank_or_citation_selection_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q060</span>
+    <span class="bucket-pill">rerank_or_citation_selection_miss</span>
+    <span class="meta-pill">numeric · 2025 · sporting</span>
+  </div>
+  <h3 class="card-q">How many sets of soft dry-weather tyres are allocated per driver at a Competition where a sprint session is scheduled in 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_sporting::normative::30.2(d)(i)</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_sporting::normative::30.2(a)(i), fia_2025_sporting::normative::30.2(a)(ii)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_sporting::normative::30.2(a)(i), fia_2025_sporting::normative::30.2(a)(ii), fia_2025_sporting::normative::30.2(a)(iii), fia_2025_sporting::normative::30.2(d)(i), fia_2025_sporting::normative::30.5(f)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>6 sets</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>12 sets, 13 sets, 5</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rerank / Citation Selection Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rerank_or_citation_selection_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q067</span>
+    <span class="bucket-pill">rerank_or_citation_selection_miss</span>
+    <span class="meta-pill">definitional · 2024 · technical</span>
+  </div>
+  <h3 class="card-q">How do the 2024 Technical Regulations define aerodynamic components or bodywork?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::3.1.1</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_technical::normative::3.1.1(b)(iv), fia_2024_technical::normative::17.2.1(c)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_technical::normative::3.1.1(b)(iv), fia_2024_technical::normative::17.2.1(c), fia_2024_technical::normative::3.16.4(a), fia_2024_technical::normative::3.1.1, fia_2024_technical::normative::3.16.4(b)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>3</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rerank / Citation Selection Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="snippet_numeric_extraction_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q042</span>
+    <span class="bucket-pill">snippet_numeric_extraction_miss</span>
+    <span class="meta-pill">numeric · 2024 · technical</span>
+  </div>
+  <h3 class="card-q">What is the maximum torque that the MGU-K may produce (referenced to crankshaft speed) in 2024?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::5.3.3</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_technical::normative::5.3.3, fia_2024_technical::normative::5.3.4</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_technical::normative::5.3.3, fia_2024_technical::normative::5.3.4, fia_2024_technical::normative::5.4.2, fia_2024_technical::normative::5.2.6, fia_2024_technical::normative::5.3.1</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>200 Nm</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>125000 rpm</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Snippet Numeric Extraction Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="snippet_numeric_extraction_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q049</span>
+    <span class="bucket-pill">snippet_numeric_extraction_miss</span>
+    <span class="meta-pill">numeric · 2025 · unscoped</span>
+  </div>
+  <h3 class="card-q">How many forward gear ratios must a Formula 1 gearbox have under the 2025 Technical Regulations?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::9.7.1</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::normative::9.7.1, fia_2025_technical::normative::9.7.2</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::normative::9.7.1, fia_2025_technical::normative::9.7.2, fia_2025_technical::normative::9.5, fia_2025_technical::normative::9.7.3, fia_2025_technical::normative::9.7.3(b)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>8 gears</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Snippet Numeric Extraction Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="snippet_numeric_extraction_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q051</span>
+    <span class="bucket-pill">snippet_numeric_extraction_miss</span>
+    <span class="meta-pill">numeric · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">What is the minimum sum of maximum absorbed energy required across the three wheel tethers per wheel in 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::14.4.1</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::normative::14.4.1, fia_2025_technical::normative::14.4.2</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::normative::14.4.1, fia_2025_technical::normative::14.4.1(a), fia_2025_technical::normative::14.4.1(c), fia_2025_technical::normative::14.4.1(b)(i), fia_2025_technical::normative::14.4.1(b)(ii)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>15 kJ</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>8864, 15 kn, 3 mm</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Snippet Numeric Extraction Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="snippet_numeric_extraction_miss">
+  <div class="card-top">
+    <span class="qid-pill">Q053</span>
+    <span class="bucket-pill">snippet_numeric_extraction_miss</span>
+    <span class="meta-pill">numeric · 2024 · sporting</span>
+  </div>
+  <h3 class="card-q">How many Championship points are awarded to the driver finishing second in a full-distance Grand Prix race in 2024?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_sporting::normative::6.4</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_sporting::normative::6.4, fia_2024_sporting::normative::6.9</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_sporting::normative::6.4, fia_2024_sporting::normative::6.9, fia_2024_sporting::normative::7.2, fia_2024_sporting::normative::32.3, fia_2024_sporting::normative::6.5(f)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>18 points</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>6.4 points, 1 points, 6.9 a</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Snippet Numeric Extraction Miss</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rerank_false_abstention">
+  <div class="card-top">
+    <span class="qid-pill">Q033</span>
+    <span class="bucket-pill">rerank_false_abstention</span>
+    <span class="meta-pill">numeric · 2024 · technical</span>
+  </div>
+  <h3 class="card-q">What is the minimum oxidation stability time required for fuel in the 2024 Technical Regulations?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::16.3</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>(none — abstained)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>(none)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>low_retrieval_score</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>360 minutes</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rerank False Abstention</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rerank_false_abstention">
+  <div class="card-top">
+    <span class="qid-pill">Q040</span>
+    <span class="bucket-pill">rerank_false_abstention</span>
+    <span class="meta-pill">numeric · 2024 · unscoped</span>
+  </div>
+  <h3 class="card-q">What is the mandatory V-angle between cylinder banks for a Formula 1 engine under the 2024 Technical Regulations?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::5.2.7</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>(none — abstained)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>(none)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>low_retrieval_score</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>90 deg</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rerank False Abstention</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rerank_false_abstention">
+  <div class="card-top">
+    <span class="qid-pill">Q101</span>
+    <span class="bucket-pill">rerank_false_abstention</span>
+    <span class="meta-pill">procedural_cross_ref · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">What non-compliant aerodynamic test sensors may be fitted during free practice in 2025, and in which sessions are they permitted?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::8.15.1</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>(none — abstained)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>(none)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>low_retrieval_score</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rerank False Abstention</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="retrieval_miss_not_in_top5">
+  <div class="card-top">
+    <span class="qid-pill">Q055</span>
+    <span class="bucket-pill">retrieval_miss_not_in_top5</span>
+    <span class="meta-pill">numeric · 2024 · sporting</span>
+  </div>
+  <h3 class="card-q">Under the 2024 reduced-points table, how many points are awarded for first place if the leader completes at least two laps but less than 25% of the race distance?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_sporting::normative::6.5(f)</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_sporting::normative::6.5(c), fia_2024_sporting::normative::6.5(a)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_sporting::normative::6.5(c), fia_2024_sporting::normative::6.5(a), fia_2024_sporting::normative::6.5(d), fia_2024_sporting::normative::6.5(e), fia_2024_sporting::normative::6.6(b)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>6 points</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>2 laps, 25 %, 1, 2 laps</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Retrieval Miss (Not in Top-5)</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="retrieval_miss_not_in_top5">
+  <div class="card-top">
+    <span class="qid-pill">Q091</span>
+    <span class="bucket-pill">retrieval_miss_not_in_top5</span>
+    <span class="meta-pill">definitional · 2025 · unscoped</span>
+  </div>
+  <h3 class="card-q">When is the Virtual Safety Car (VSC) procedure normally initiated in 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_sporting::normative::56.1(a)</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_sporting::normative::56.4, fia_2025_sporting::normative::56.1</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_sporting::normative::56.4, fia_2025_sporting::normative::56.1, fia_2025_sporting::normative::56.2, fia_2025_sporting::normative::56.7, fia_2025_sporting::normative::56.3</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>56.4, 56.1</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Retrieval Miss (Not in Top-5)</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="retrieval_miss_not_in_top5">
+  <div class="card-top">
+    <span class="qid-pill">Q092</span>
+    <span class="bucket-pill">retrieval_miss_not_in_top5</span>
+    <span class="meta-pill">definitional · 2025 · sporting</span>
+  </div>
+  <h3 class="card-q">What is the end-of-session signal in a 2025 Formula 1 race or sprint?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_sporting::normative::59.1</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_sporting::normative::5.3(a)(ii), fia_2025_sporting::normative::59.2</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_sporting::normative::5.3(a)(ii), fia_2025_sporting::normative::59.2, fia_2025_sporting::normative::5.3(a), fia_2025_sporting::normative::5.4(c), fia_2025_sporting::normative::6.6</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>1 h, 1 h, 59.2</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Retrieval Miss (Not in Top-5)</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="version_comparison_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q139</span>
+    <span class="bucket-pill">version_comparison_partial</span>
+    <span class="meta-pill">version_sensitive · multi-year / none · technical</span>
+  </div>
+  <h3 class="card-q">How did the minimum combined mass of the driver and driver ballast change between the 2024 and 2025 Technical Regulations?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::4.6.2, fia_2025_technical::normative::4.6.2</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_technical::normative::4.6.1, fia_2025_technical::normative::4.6.2</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_technical::normative::4.6.1, fia_2025_technical::normative::4.6.1, fia_2025_technical::normative::4.6.2, fia_2024_technical::normative::4.6.2, fia_2024_technical::normative::4.4</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>82 kg</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Version Comparison Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="version_comparison_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q141</span>
+    <span class="bucket-pill">version_comparison_partial</span>
+    <span class="meta-pill">version_sensitive · multi-year / none · technical</span>
+  </div>
+  <h3 class="card-q">How did the front wing flap trailing-edge flexibility limit under a 60N point load change from 2024 to late May 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2024_technical::normative::3.15.5, fia_2025_technical::normative::3.15.5</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::normative::3.15.5, fia_2025_technical::normative::3.15.10</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::normative::3.15.5, fia_2024_technical::normative::3.15.5, fia_2024_technical::normative::3.15.10, fia_2025_technical::normative::3.15.10, fia_2025_technical::normative::3.15.12(a)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>60 n, 60 n, 7 mm, 500 n, 875</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Version Comparison Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="definitional_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q078</span>
+    <span class="bucket-pill">definitional_multi_gold_partial</span>
+    <span class="meta-pill">definitional · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">How do the 2025 Technical Regulations define sprung suspension and a complete wheel?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::10.1.1, fia_2025_technical::normative::10.1.2</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::normative::10.1.1, fia_2025_technical::normative::10.2.3(a)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::normative::10.1.1, fia_2025_technical::normative::10.2.3(a), fia_2025_technical::normative::10.2.2, fia_2025_technical::normative::10.2.6, fia_2025_technical::normative::10.1.2</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Definitional Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="definitional_multi_gold_partial">
+  <div class="card-top">
+    <span class="qid-pill">Q082</span>
+    <span class="bucket-pill">definitional_multi_gold_partial</span>
+    <span class="meta-pill">definitional · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">What is the stated purpose of the fuel and engine oil regulations in 2025?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::16.1.1, fia_2025_technical::normative::16.1.2</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2025_technical::appendix::App.4, fia_2025_technical::normative::16.1.1</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2025_technical::appendix::App.4, fia_2025_technical::normative::16.1.1, fia_2025_technical::normative::16.1.6, fia_2025_technical::normative::16.1.5, fia_2025_technical::appendix::1.2(b)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>4, 2022, 1</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Definitional Multi-Gold Partial</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="rule_false_abstention">
+  <div class="card-top">
+    <span class="qid-pill">Q034</span>
+    <span class="bucket-pill">rule_false_abstention</span>
+    <span class="meta-pill">numeric · 2025 · technical</span>
+  </div>
+  <h3 class="card-q">In 2025, what is the maximum permitted final boiling point of Formula 1 fuel?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>fia_2025_technical::normative::16.3</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>(none — abstained)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>(none)</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>non_regulatory_query</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>210 degC</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>(none)</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>Rule False Abstention</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+<article class="failure-card" data-bucket="false_answer_on_unanswerable">
+  <div class="card-top">
+    <span class="qid-pill">Q134</span>
+    <span class="bucket-pill">false_answer_on_unanswerable</span>
+    <span class="meta-pill">unanswerable · multi-year / none · unscoped</span>
+  </div>
+  <h3 class="card-q">How much prize money does the Formula 1 Constructors&#x27; Champion receive from Formula One Management under the Concorde Agreement?</h3>
+  <dl class="card-dl">
+    <div><dt>Gold chunks</dt><dd><code>(none — unanswerable)</code></dd></div>
+    <div><dt>Cited chunks</dt><dd><code>fia_2024_sporting::appendix::App.4(i), fia_2025_sporting::appendix::App.4(i)</code></dd></div>
+    <div><dt>Top-5 retrieved</dt><dd><code>fia_2024_sporting::appendix::App.4(i), fia_2025_sporting::appendix::App.4(i), fia_2024_sporting::normative::6.2, fia_2025_sporting::normative::6.2, fia_2024_technical::normative::1.1.1</code></dd></div>
+    <div><dt>Abstention / Status</dt><dd><code>answered (not abstained)</code></dd></div>
+    <div><dt>Expected numeric</dt><dd><code>n/a</code></dd></div>
+    <div><dt>Extracted numbers</dt><dd><code>2023, 2024</code></dd></div>
+  </dl>
+  <p class="card-note">Bucket: <strong>False Answer on Unanswerable</strong> (verbatim metadata from <code>questions.jsonl</code> &amp; <code>pinned_predictions.jsonl</code>; zero FIA PDF prose reproduced).</p>
+</article>
+      </div>
+    </section>
+
+    <section id="provenance" class="report-section">
+      <h2>5. Honest Evaluation Blind Spots &amp; Provenance Digests</h2>
+      <p class="section-lead">
+        High offline scores do not eliminate benchmark limitations. These five blind spots are documented alongside
+        immutable SHA-256 provenance digests for all evaluation artifacts.
+      </p>
+
+      <ul class="blindspot-list">
+        <li><strong>Single-author benchmark (no IAA):</strong> All 150 questions and gold clause mappings were authored and verified by a single annotator without multi-rater inter-annotator agreement (Cohen's kappa).</li>
+        <li><strong>Procedural &amp; multi-gold structural cap:</strong> The extractive synthesizer emits at most <code>K=2</code> cited clauses to protect citation precision (<code>0.565</code>) without cross-reference graph expansion; this structurally caps recall on the 4 <code>3–4-clause</code> cross-reference items (<code>3×3</code>, <code>1×4</code>) and, together with 2-gold partial retrieval/citation misses, contributes to the <code>13 / 43</code> <code>cross_ref_multi_gold_partial</code> failures.</li>
+        <li><strong>Small held-out sample size:</strong> <code>n=120</code> held-out test questions includes <code>34</code> numeric items (~<code>2.9%</code> per item) and <code>20</code> unanswerable items (<code>5.0%</code> per item), giving non-trivial binomial confidence intervals.</li>
+        <li><strong>Snippet vs. chunk numeric extraction asymmetry:</strong> Full-chunk <code>hybrid_rerank</code> achieves <code>0.765</code> numeric exact match whereas sentence-extractive <code>extractive</code> scores <code>0.647</code> because short verbatim snippets can omit a secondary number located in another sentence of the same cited clause (<code>6 / 43</code> failures).</li>
+        <li><strong>Explicit-year denominator for version confusion:</strong> <code>version_confusion_rate = 0.000</code> is computed over explicit-year queries where metadata filtering enforces year isolation; implicit or ambiguous-year queries are outside that denominator.</li>
+      </ul>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Artifact</th>
+              <th scope="col">Short Prefix</th>
+              <th scope="col">Full SHA-256 Digest</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>src/regrag/eval/questions.jsonl</code></td>
+              <td><code>50df94c5...</code></td>
+              <td><code>50df94c5c0791254eedca87ea8c05ea79f7cf169bc6e17c14cb26202e12912aa</code></td>
+            </tr>
+            <tr>
+              <td><code>src/regrag/eval/pinned_predictions.jsonl</code></td>
+              <td><code>c641c62e...</code></td>
+              <td><code>c641c62efae8e03a3229ef93b4e38d87963f16209fe2c24db156a306f677f543</code></td>
+            </tr>
+            <tr>
+              <td><code>corpus/manifest.json</code></td>
+              <td><code>f6115d71...</code></td>
+              <td><code>f6115d710074b369466865b04ca7bde5c115be9d36fd9b9fafb5fe6ce4c114cb</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <p><strong>regrag</strong> — Deterministic, zero-CDN static GitHub Pages evaluation report. Generated from pinned offline artifacts with zero external CSS, script, font, or image requests.</p>
+      <p>FIA Formula 1 Technical &amp; Sporting Regulations belong to the FIA; no copyrighted PDF prose is redistributed in this report.</p>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll(".filter-btn");
+      var cards = document.querySelectorAll(".failure-card");
+      var statusEl = document.getElementById("explorer-status");
+      var total = cards.length;
+
+      function applyFilter(bucket) {
+        var shown = 0;
+        for (var i = 0; i < cards.length; i++) {
+          var card = cards[i];
+          var match = bucket === "all" || card.getAttribute("data-bucket") === bucket;
+          card.hidden = !match;
+          if (match) shown += 1;
+        }
+        for (var j = 0; j < buttons.length; j++) {
+          var btn = buttons[j];
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-bucket") === bucket ? "true" : "false");
+        }
+        if (statusEl) {
+          statusEl.textContent = "Showing " + shown + " of " + total + " verbatim failure examples (filter: " + bucket + ")";
+        }
+      }
+
+      for (var k = 0; k < buttons.length; k++) {
+        buttons[k].addEventListener("click", function (ev) {
+          var target = ev.currentTarget;
+          if (target) {
+            applyFilter(target.getAttribute("data-bucket") || "all");
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

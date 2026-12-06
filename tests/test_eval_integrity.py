@@ -1,4 +1,4 @@
-"""Repository hygiene and P0/P1/P2/P3/P4/P5/P6 evaluation integrity checks."""
+"""Repository hygiene and P0/P1/P2/P3/P4/P5/P6/P7 evaluation integrity checks."""
 
 from __future__ import annotations
 
@@ -12,9 +12,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from regrag.corpus.fetch import load_manifest
 from regrag.eval import load_questions
+from regrag.eval.metrics import (
+    QuestionPrediction,
+    score_question_citations,
+    score_question_numeric,
+    score_question_retrieval,
+)
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -273,6 +280,7 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
         "015",
         "016",
         "017",
+        "018",
     ):
         assert re.search(rf"^## ADR-{adr_num}\b", content, flags=re.MULTILINE), (
             f"Missing '## ADR-{adr_num}' heading in docs/decisions.md"
@@ -379,6 +387,17 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
                 "https://github.com/Dash3210/regrag/pull/1",
                 "47686078065",
                 "bm25_clause",
+            ),
+        ),
+        (
+            "ADR-018",
+            (
+                "Status: accepted",
+                "docs/index.html",
+                "docs/failures.md",
+                "MODEL_CARD.md",
+                "render.yaml",
+                "zero-CDN",
             ),
         ),
     ):
@@ -819,3 +838,252 @@ def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) ->
     assert "https://github.com/Dash3210/regrag/actions/runs/47686078065" in content, (
         "README.md must link the P6 red GitHub Actions CI run 47686078065"
     )
+    assert b"\r" not in readme_path.read_bytes(), "README.md must use LF-only line endings"
+    assert "workflows/ci.yml/badge.svg" in content, (
+        "README.md must include the GitHub Actions CI badge"
+    )
+    assert "## Quickstart" in content, "README.md must include a Quickstart section"
+    assert "bm25_fixed" in content and "extractive" in content, (
+        "README.md must include the held-out ablation table"
+    )
+    assert content.index("bm25_fixed") < content.index("## Quickstart"), (
+        "README.md must open with the ablation table before ## Quickstart"
+    )
+    assert "MODEL_CARD.md" in content, "README.md must link MODEL_CARD.md"
+    assert "docs/failures.md" in content, "README.md must link docs/failures.md"
+    assert "docs/index.html" in content or "dash3210.github.io/regrag" in content, (
+        "README.md must link docs/index.html or GitHub Pages report"
+    )
+    assert "render.yaml" in content, "README.md must link render.yaml"
+
+
+_EXPECTED_P7_FAILURE_BUCKETS: dict[str, int] = {
+    "cross_ref_multi_gold_partial": 13,
+    "rerank_or_citation_selection_miss": 6,
+    "snippet_numeric_extraction_miss": 6,
+    "rerank_false_abstention": 5,
+    "retrieval_miss_not_in_top5": 5,
+    "version_comparison_partial": 4,
+    "definitional_multi_gold_partial": 2,
+    "rule_false_abstention": 1,
+    "false_answer_on_unanswerable": 1,
+}
+_EXPECTED_TEST_EXTRACTIVE_METRICS: tuple[str, ...] = (
+    "0.804",
+    "0.748",
+    "0.565",
+    "0.726",
+    "0.647",
+    "0.760",
+    "0.950",
+)
+
+
+def _recompute_test_extractive_failure_buckets(repo_root: Path) -> Counter[str]:
+    questions = load_questions(
+        repo_root / "src" / "regrag" / "eval" / "questions.jsonl", split="test"
+    )
+    preds_path = repo_root / "src" / "regrag" / "eval" / "pinned_predictions.jsonl"
+    preds: dict[str, QuestionPrediction] = {}
+    for line in preds_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row["config"] != "extractive":
+            continue
+        preds[row["question_id"]] = QuestionPrediction(
+            question_id=row["question_id"],
+            config=row["config"],
+            abstained=bool(row["abstained"]),
+            abstention_reason=row["abstention_reason"],
+            retrieved_chunk_ids=tuple(row["retrieved_chunk_ids"]),
+            retrieved_clause_ids=tuple(row["retrieved_clause_ids"]),
+            retrieved_doc_ids=tuple(row["retrieved_doc_ids"]),
+            retrieved_years=tuple(row["retrieved_years"]),
+            retrieved_section_kinds=tuple(row["retrieved_section_kinds"]),
+            retrieved_page_ranges=tuple((int(a), int(b)) for a, b in row["retrieved_page_ranges"]),
+            retrieved_fixed_matched_gold_ids=tuple(row["retrieved_fixed_matched_gold_ids"]),
+            cited_chunk_ids=tuple(row["cited_chunk_ids"]),
+            cited_clause_ids=tuple(row["cited_clause_ids"]),
+            cited_doc_ids=tuple(row["cited_doc_ids"]),
+            cited_years=tuple(row["cited_years"]),
+            cited_section_kinds=tuple(row["cited_section_kinds"]),
+            extracted_numbers=tuple((float(v), u) for v, u in row["extracted_numbers"]),
+            answer_text=row["answer_text"],
+            latency_ms=float(row["latency_ms"]),
+            cost_usd=float(row["cost_usd"]),
+        )
+
+    buckets: Counter[str] = Counter()
+    for q in questions:
+        pred = preds[q.question_id]
+        if not q.answerable:
+            if not pred.abstained:
+                buckets["false_answer_on_unanswerable"] += 1
+            continue
+        if pred.abstained:
+            if pred.abstention_reason == "low_retrieval_score":
+                buckets["rerank_false_abstention"] += 1
+            else:
+                buckets["rule_false_abstention"] += 1
+            continue
+        r5, _ = score_question_retrieval(q, pred)
+        _, cr = score_question_citations(q, pred)
+        num_ok = score_question_numeric(q, pred) if q.expected_number is not None else True
+        if cr < 1.0 or not num_ok:
+            if r5 == 0.0:
+                buckets["retrieval_miss_not_in_top5"] += 1
+            elif cr == 0.0:
+                buckets["rerank_or_citation_selection_miss"] += 1
+            elif cr < 1.0:
+                if q.category == "procedural_cross_ref":
+                    buckets["cross_ref_multi_gold_partial"] += 1
+                elif q.category == "version_sensitive":
+                    buckets["version_comparison_partial"] += 1
+                else:
+                    buckets["definitional_multi_gold_partial"] += 1
+            else:
+                buckets["snippet_numeric_extraction_miss"] += 1
+    return buckets
+
+
+def test_p7_failure_taxonomy_and_model_card_integrity(repo_root: Path) -> None:
+    failures_path = repo_root / "docs" / "failures.md"
+    model_card_path = repo_root / "MODEL_CARD.md"
+    assert failures_path.is_file(), "docs/failures.md must exist"
+    assert model_card_path.is_file(), "MODEL_CARD.md must exist"
+
+    failures_bytes = failures_path.read_bytes()
+    model_card_bytes = model_card_path.read_bytes()
+    assert b"\r" not in failures_bytes, "docs/failures.md must use LF-only line endings"
+    assert b"\r" not in model_card_bytes, "MODEL_CARD.md must use LF-only line endings"
+
+    recomputed = _recompute_test_extractive_failure_buckets(repo_root)
+    assert dict(recomputed) == _EXPECTED_P7_FAILURE_BUCKETS
+    assert sum(recomputed.values()) == 43
+
+    failures_text = failures_bytes.decode("utf-8")
+    table_lines = [
+        line.strip() for line in failures_text.splitlines() if line.strip().startswith("|")
+    ]
+    documented_counts: dict[str, int] = {}
+    for bucket, expected_count in _EXPECTED_P7_FAILURE_BUCKETS.items():
+        assert bucket in failures_text, f"docs/failures.md missing failure bucket {bucket!r}"
+        matching_rows = [row for row in table_lines if bucket in row]
+        assert matching_rows, f"docs/failures.md missing table row for {bucket!r}"
+        matched = False
+        for row in matching_rows:
+            cells = [cell.strip() for cell in row.strip("|").split("|")]
+            for cell in cells[1:]:
+                cleaned = cell.replace("*", "").replace("`", "").strip()
+                if cleaned.isdigit() and int(cleaned) == expected_count:
+                    documented_counts[bucket] = int(cleaned)
+                    matched = True
+                    break
+            if matched:
+                break
+        assert matched, (
+            f"docs/failures.md table row for {bucket!r} must report exact count {expected_count}"
+        )
+    assert documented_counts == _EXPECTED_P7_FAILURE_BUCKETS
+    assert sum(documented_counts.values()) == 43
+
+    question_ids_cited = set(re.findall(r"\bQ\d{3}\b", failures_text))
+    assert len(question_ids_cited) >= 20, (
+        "docs/failures.md must include >= 20 verbatim Q### examples; "
+        f"found {len(question_ids_cited)}"
+    )
+    assert re.search(r"(?im)^#{2,3}\s+.*blind\s*spot", failures_text), (
+        "docs/failures.md must include a Blind Spots section"
+    )
+
+    model_card_text = model_card_bytes.decode("utf-8")
+    for sha in (
+        _VERIFIED_2024_TECH_SHA256,
+        _VERIFIED_2025_TECH_SHA256,
+        _VERIFIED_2024_SPORT_SHA256,
+        _VERIFIED_2025_SPORT_SHA256,
+    ):
+        assert sha in model_card_text, f"MODEL_CARD.md missing verified corpus SHA-256 {sha}"
+    for metric_str in _EXPECTED_TEST_EXTRACTIVE_METRICS:
+        assert metric_str in model_card_text, (
+            f"MODEL_CARD.md missing held-out test extractive metric {metric_str!r}"
+        )
+    assert "https://github.com/Dash3210/regrag/pull/1" in model_card_text, (
+        "MODEL_CARD.md must link PR #1"
+    )
+    assert "blind spot" in model_card_text.lower(), (
+        "MODEL_CARD.md must include honest blind spots"
+    )
+
+
+def test_p7_static_pages_report_and_render_blueprint(repo_root: Path) -> None:
+    pages_path = repo_root / "docs" / "index.html"
+    render_path = repo_root / "render.yaml"
+    assert pages_path.is_file(), "docs/index.html must exist"
+    assert render_path.is_file(), "render.yaml must exist"
+
+    pages_bytes = pages_path.read_bytes()
+    render_bytes = render_path.read_bytes()
+    assert b"\r" not in pages_bytes, "docs/index.html must use LF-only line endings"
+    assert b"\r" not in render_bytes, "render.yaml must use LF-only line endings"
+
+    html = pages_bytes.decode("utf-8")
+    html_lower = html.lower()
+    assert not re.search(r"<script\b[^>]*\bsrc\s*=", html, flags=re.IGNORECASE), (
+        "docs/index.html must not load scripts via <script src=...>"
+    )
+    assert "fetch(" not in html_lower, "docs/index.html must not call fetch()"
+    assert "xmlhttprequest" not in html_lower, "docs/index.html must not use XMLHttpRequest"
+    assert not re.search(r"<link\b[^>]*\bhref\s*=\s*[\"']https?:", html, flags=re.IGNORECASE), (
+        "docs/index.html must not load external stylesheets/links"
+    )
+    assert "@import" not in html_lower, "docs/index.html must not use @import"
+    for forbidden_dom_api in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert forbidden_dom_api not in html, (
+            f"docs/index.html must not use unsafe DOM sink {forbidden_dom_api!r}"
+        )
+    assert "<svg" in html_lower, "docs/index.html must include inline <svg> charts"
+    assert "0 / 90" in html, "docs/index.html must report 0 / 90 explicit-year version confusion"
+    assert "0 / 113" not in html, (
+        "docs/index.html must not report stale 0 / 113 explicit-year denominator"
+    )
+    for metric_str in _EXPECTED_TEST_EXTRACTIVE_METRICS:
+        assert metric_str in html, (
+            f"docs/index.html missing held-out test extractive metric {metric_str!r}"
+        )
+    assert "https://github.com/Dash3210/regrag/pull/1" in html, (
+        "docs/index.html must link PR #1"
+    )
+
+    recomputed_buckets = _recompute_test_extractive_failure_buckets(repo_root)
+    assert dict(recomputed_buckets) == _EXPECTED_P7_FAILURE_BUCKETS
+    html_bucket_counts: dict[str, int] = {}
+    for bucket, expected_count in recomputed_buckets.items():
+        row_match = re.search(
+            rf"<tr><td><code>{re.escape(bucket)}</code></td><td>(\d+)</td>",
+            html,
+        )
+        assert row_match is not None, (
+            f"docs/index.html taxonomy table missing row for {bucket!r}"
+        )
+        html_bucket_counts[bucket] = int(row_match.group(1))
+        assert html_bucket_counts[bucket] == expected_count, (
+            f"docs/index.html taxonomy count mismatch for {bucket!r}: "
+            f"{html_bucket_counts[bucket]} != {expected_count}"
+        )
+    assert html_bucket_counts == dict(recomputed_buckets)
+    assert sum(html_bucket_counts.values()) == 43
+
+    blueprint = yaml.safe_load(render_bytes.decode("utf-8"))
+    assert isinstance(blueprint, dict), "render.yaml must parse to a YAML mapping"
+    services = blueprint.get("services")
+    assert isinstance(services, list) and len(services) >= 1, (
+        "render.yaml must declare at least one service"
+    )
+    primary = services[0]
+    assert isinstance(primary, dict)
+    assert primary.get("runtime") == "docker"
+    assert primary.get("plan") == "free"
+    assert primary.get("dockerfilePath") == "./Dockerfile"
+    assert primary.get("healthCheckPath") == "/health"

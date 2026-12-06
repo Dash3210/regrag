@@ -6,6 +6,7 @@ corpus/manifest.json text eol=lf
 *.toml text eol=lf
 *.py text eol=lf
 *.md text eol=lf
+*.html text eol=lf
 Makefile text eol=lf
 requirements.lock text eol=lf
 Dockerfile text eol=lf

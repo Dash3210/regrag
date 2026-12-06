@@ -1,0 +1,30 @@
+# Render Blueprint for regrag (Docker runtime, CPU-only Python 3.10 image).
+#
+# Degraded vs. Ready Boot Behavior:
+# - By default (without a mounted data/index/ volume or cached Hugging Face
+#   models), the container boots cleanly in degraded mode:
+#     GET /health   -> 200 OK (liveness + pinned eval gate status)
+#     GET /eval     -> 200 OK (pinned offline ablation & gate verdict JSON)
+#     GET /metrics  -> 200 OK (Prometheus scrape endpoint)
+#     GET /         -> 200 OK (interactive query & report UI)
+#     GET /ready    -> 503 Service Unavailable (index not mounted)
+# - Once data/index/ (index.sqlite + index_meta.json) and cached HF models
+#   under /app/data/cache/huggingface are mounted (e.g., via a persistent disk
+#   or volume), GET /ready returns 200 OK and POST /query serves live
+#   citation-grounded answers with zero outbound model downloads.
+services:
+  - type: web
+    name: regrag
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    numInstances: 1
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: HF_HUB_OFFLINE
+        value: "1"
+      - key: REGRAG_RELOAD_TOKEN
+        sync: false

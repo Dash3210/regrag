@@ -348,3 +348,28 @@
 - Alternatives rejected:
   - Synthetic or hand-edited metric sabotage (`0.2902`): fails to demonstrate a realistic engineering trade-off and undermines confidence that real pipeline changes trigger the gate.
   - Hard-coding a forced failure flag or weakening CI checks (`0.0195`): proves only a trivial exit-code path rather than live metric recomputation against regenerated predictions.
+
+## ADR-018 — Zero-CDN Static GitHub Pages Report, Failure Taxonomy, and Ship Artifacts
+- Status: accepted
+- Date: 2026-12-06
+- Context: Phase P7 packages `regrag`'s evaluation results, error analysis, model documentation, and deployment blueprint into public ship artifacts. The public evaluation report must preserve `regrag`'s offline-first, `$0`, zero-CDN security posture without introducing a Node.js build chain or third-party script dependencies, while ensuring every published metric, failure count, and corpus digest is mechanically reconciled against the repository's ground-truth evaluation artifacts.
+- Decision: Publish a zero-CDN static HTML/SVG evaluation report on GitHub Pages from `main /docs`, paired with a mutually exclusive failure taxonomy, a repository model card, a free-tier Render Docker blueprint, and automated reconciliation tests:
+  1. **Zero-CDN static GitHub Pages report (`docs/index.html`)**:
+     - Evaluated via `clm_decide`:
+       - Selected: `option_a_zero_cdn_static_html_svg_on_main_docs` (`confidence=0.9584`)
+       - Candidate probabilities: `0.9723 / 0.0109 / 0.0168` (`option_a_zero_cdn_static_html_svg_on_main_docs=0.9723`).
+     - Self-contained single-file HTML/CSS/SVG/JS served directly from `main /docs` via GitHub Pages (`https://dash3210.github.io/regrag/`), with zero external `<script>`, `<link>`, or `@import` CDN URLs and strictly DOM-safe rendering (zero `innerHTML`, `outerHTML`, `insertAdjacentHTML`, or `document.write`).
+     - Embeds inline `<svg>` charts for the held-out `test` (`n=120`) 6-config ablation comparison, the 9-bucket failure taxonomy, and the P6 failing-gate regression proof (`https://github.com/Dash3210/regrag/pull/1`).
+  2. **Mutually exclusive failure taxonomy (`docs/failures.md`)**:
+     - Partitions all `43 / 120` held-out `test` `extractive` failures (`77 / 120` clean pass) into 9 mutually exclusive buckets (`cross_ref_multi_gold_partial`: 13, `rerank_or_citation_selection_miss`: 6, `snippet_numeric_extraction_miss`: 6, `rerank_false_abstention`: 5, `retrieval_miss_not_in_top5`: 5, `version_comparison_partial`: 4, `definitional_multi_gold_partial`: 2, `rule_false_abstention`: 1, `false_answer_on_unanswerable`: 1), accompanied by 24 verbatim sampled failure traces and an explicit blind-spots section.
+  3. **Model card & free-tier deployment blueprint (`MODEL_CARD.md`, `render.yaml`)**:
+     - `MODEL_CARD.md` documents corpus SHA-256 provenance, held-out `test` `extractive` metrics, PR #1 regression proof, intended use, and honest blind spots.
+     - `render.yaml` declares a free-plan Docker web service (`runtime: docker`, `plan: free`, `dockerfilePath: ./Dockerfile`, `healthCheckPath: /health`) aligned with `ADR-015`.
+  4. **Automated reconciliation (`tests/test_eval_integrity.py`)**:
+     - Enforces LF-only line endings, recomputes the 9 failure buckets directly from `questions.jsonl` + `pinned_predictions.jsonl` to reconcile `docs/failures.md`, verifies `MODEL_CARD.md` digests/metrics, audits `docs/index.html` zero-CDN and DOM-safety invariants, and validates `render.yaml` via `yaml.safe_load`.
+- Consequences:
+  1. Every public ship artifact (`README.md`, `docs/index.html`, `docs/failures.md`, `MODEL_CARD.md`, `render.yaml`) is continuously verified by `make check` against ground-truth evaluation artifacts, preventing documentation drift.
+  2. Serving `docs/index.html` directly from `main /docs` requires zero external build pipelines, zero CDN runtime dependencies, and zero hosting cost.
+- Alternatives rejected:
+  - Separate JavaScript/SPA documentation site or CDN-hosted charting libraries (`0.0109`): violates `regrag`'s zero-CDN, pure-Python, offline-inspectable design and introduces supply-chain and build-pipeline overhead.
+  - Generating static PNG/HTML artifacts on a separate `gh-pages` branch outside `main` (`0.0168`): decouples the published report from `main`'s pre-commit integrity test suite (`tests/test_eval_integrity.py`).

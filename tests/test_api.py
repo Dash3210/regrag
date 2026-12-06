@@ -416,7 +416,7 @@ def _write_synthetic_corpus(
     return index_dir, manifest_path, encoder, reranker
 
 
-def _copy_pinned_eval(base_dir: Path) -> tuple[Path, Path, Path]:
+def _write_synthetic_pinned_eval(base_dir: Path) -> tuple[Path, Path, Path]:
     eval_dir = base_dir / "eval"
     eval_dir.mkdir(parents=True, exist_ok=True)
     q_dst = eval_dir / "questions.jsonl"
@@ -700,7 +700,7 @@ def test_public_exports_and_constants() -> None:
 
 def test_lifespan_health_ready_and_clean_shutdown(tmp_path: Path) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
 
     app = create_app(
         index_dir=index_dir,
@@ -750,7 +750,14 @@ def test_degraded_startup_and_ready_to_degraded_503_transitions(tmp_path: Path) 
     # 1. Missing index at startup -> /health 200 degraded, /ready 503, /query 503, no OS paths
     missing_idx = tmp_path / "missing_index"
     missing_manifest = tmp_path / "missing_manifest.json"
-    app_missing = create_app(index_dir=missing_idx, manifest_path=missing_manifest)
+    q_missing, p_missing, r_missing = _write_synthetic_pinned_eval(tmp_path / "missing_eval")
+    app_missing = create_app(
+        index_dir=missing_idx,
+        manifest_path=missing_manifest,
+        questions_path=q_missing,
+        pinned_predictions_path=p_missing,
+        pinned_results_path=r_missing,
+    )
     with TestClient(app_missing) as client:
         h = client.get("/health")
         assert h.status_code == 200
@@ -775,7 +782,7 @@ def test_degraded_startup_and_ready_to_degraded_503_transitions(tmp_path: Path) 
     # 2. Ready -> Degraded -> 503 transition when manifest/meta/sqlite changes on disk
     good_dir = tmp_path / "live"
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(good_dir)
-    q_path, p_path, r_path = _copy_pinned_eval(good_dir)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(good_dir)
     app_live = create_app(
         index_dir=index_dir,
         manifest_path=manifest_path,
@@ -806,10 +813,14 @@ def test_degraded_startup_and_ready_to_degraded_503_transitions(tmp_path: Path) 
 
 def test_corrupt_index_startup_degraded(tmp_path: Path) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     (index_dir / "index_meta.json").write_text("{not-valid-json", encoding="utf-8")
     app = create_app(
         index_dir=index_dir,
         manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
         encoder=encoder,
         reranker=reranker,
     )
@@ -824,7 +835,7 @@ def test_corrupt_index_startup_degraded(tmp_path: Path) -> None:
 
 def test_query_year_isolation_doc_type_and_abstention(tmp_path: Path) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     app = create_app(
         index_dir=index_dir,
         manifest_path=manifest_path,
@@ -913,7 +924,7 @@ def test_query_modes_local_hosted_credentials_and_sanitized_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
 
     # 1. Working mocked local & hosted clients
     local_ok = _StubLLMClient(provider="ollama", model_name="stub-local")
@@ -1087,9 +1098,13 @@ def test_query_modes_local_hosted_credentials_and_sanitized_errors(
 )
 def test_query_validation_422_edge_cases(tmp_path: Path, payload: dict[str, Any]) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     app = create_app(
         index_dir=index_dir,
         manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
         encoder=encoder,
         reranker=reranker,
     )
@@ -1100,7 +1115,7 @@ def test_query_validation_422_edge_cases(tmp_path: Path, payload: dict[str, Any]
 
 def test_eval_endpoint_parity_and_tamper_503(tmp_path: Path) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
 
     expected = run_eval(
         questions_path=q_path,
@@ -1153,8 +1168,8 @@ def test_metrics_prometheus_parsing_bounded_cardinality_and_isolation(tmp_path: 
     d2 = tmp_path / "app2"
     idx1, man1, enc1, rer1 = _write_synthetic_corpus(d1)
     idx2, man2, enc2, rer2 = _write_synthetic_corpus(d2)
-    q1, p1, r1 = _copy_pinned_eval(d1)
-    q2, p2, r2 = _copy_pinned_eval(d2)
+    q1, p1, r1 = _write_synthetic_pinned_eval(d1)
+    q2, p2, r2 = _write_synthetic_pinned_eval(d2)
 
     app1 = create_app(
         index_dir=idx1,
@@ -1237,7 +1252,7 @@ def test_reload_auth_rollback_and_hot_swap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
 
     app = create_app(
         index_dir=index_dir,
@@ -1356,7 +1371,7 @@ def test_degraded_startup_recovers_via_reload(
 ) -> None:
     token = "cold-start-recover-token"
     monkeypatch.setenv(RELOAD_TOKEN_ENV, token)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     target_index = tmp_path / "index"
     target_manifest = tmp_path / "corpus" / "manifest.json"
     encoder = _TopicEncoder()
@@ -1385,9 +1400,13 @@ def test_degraded_startup_recovers_via_reload(
 
 def test_ui_security_headers_zero_cdn_and_no_innerhtml(tmp_path: Path) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     app = create_app(
         index_dir=index_dir,
         manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
         encoder=encoder,
         reranker=reranker,
     )
@@ -1430,9 +1449,13 @@ def test_ui_security_headers_zero_cdn_and_no_innerhtml(tmp_path: Path) -> None:
 
 def test_query_concurrency_serialized_by_lock(tmp_path: Path) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     app = create_app(
         index_dir=index_dir,
         manifest_path=manifest_path,
+        questions_path=q_path,
+        pinned_predictions_path=p_path,
+        pinned_results_path=r_path,
         encoder=encoder,
         reranker=reranker,
     )
@@ -1485,7 +1508,7 @@ def test_run_server_delegates_to_uvicorn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index_dir, manifest_path, _enc, _rer = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
 
     captured: dict[str, Any] = {}
 
@@ -1520,7 +1543,7 @@ def test_verify_startup_environment_success_and_failure_paths(
     # 1. Clean pass without index when require_index=False
     corpus_only = tmp_path / "no_index"
     index_dir, manifest_path, _enc, _rer = _write_synthetic_corpus(corpus_only)
-    q_path, p_path, r_path = _copy_pinned_eval(corpus_only)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(corpus_only)
     absent_index = corpus_only / "absent_index"
 
     info_no_idx = verify_startup_environment(
@@ -1604,7 +1627,7 @@ def test_verify_startup_environment_success_and_failure_paths(
     # 6. Fails on corrupt index (even with require_index=False when artifacts exist)
     corrupt_dir = tmp_path / "corrupt_idx"
     c_idx, c_man, _, _ = _write_synthetic_corpus(corrupt_dir)
-    c_q, c_p, c_r = _copy_pinned_eval(corrupt_dir)
+    c_q, c_p, c_r = _write_synthetic_pinned_eval(corrupt_dir)
     (c_idx / "index_meta.json").write_text("{broken", encoding="utf-8")
     with pytest.raises(ServiceError, match="index"):
         verify_startup_environment(
@@ -1671,7 +1694,7 @@ def test_run_server_startup_verification_controls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index_dir, manifest_path, _enc, _rer = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
 
     uvicorn_called = False
 
@@ -1713,7 +1736,7 @@ def test_failed_reload_does_not_mutate_eval_metrics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     index_dir, manifest_path, encoder, reranker = _write_synthetic_corpus(tmp_path)
-    q_path, p_path, r_path = _copy_pinned_eval(tmp_path)
+    q_path, p_path, r_path = _write_synthetic_pinned_eval(tmp_path)
     token = "metrics-isolation-token"
     monkeypatch.setenv(RELOAD_TOKEN_ENV, token)
 
