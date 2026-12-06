@@ -314,3 +314,37 @@
 - Alternatives rejected:
   - Parallel `gate` and `docker` jobs (`0.1749`): burns Docker build minutes on commits that fail fast lint, mypy, pytest, or evaluation gate checks.
   - Skipping container smoke checks in CI or running only static Dockerfile linting (`0.0009`): fails to verify non-root runtime behavior, tampered-manifest refusal, and live HTTP endpoint health inside the built image.
+
+## ADR-017 — Phase P6 Failing-Gate Pull Request and Unit-Test Fixture Isolation
+- Status: accepted
+- Date: 2026-12-06
+- Context: Phase P6 must prove end-to-end on GitHub Actions that the automated evaluation gate catches a genuine, realistic retrieval/quality regression on a pull request while code quality checks remain green — without faking metrics, weakening `ADR-011` thresholds, or breaking unit tests on production evaluation artifacts. Two harness prerequisites surfaced during P6 preparation: `tests/test_api.py` previously asserted against the repository's live `pinned_predictions.jsonl` (causing unit tests to fail whenever a PR legitimately regenerated failing pinned predictions), and `.github/workflows/ci.yml` suppressed `EVAL_OUTPUT` when `make eval` exited non-zero, hiding the Markdown failure table in CI logs.
+- Decision: Open a real, intentionally unmerged failing-gate pull request trading retrieval quality for latency, decouple API unit tests from production pinned artifacts, and surface evaluation output on CI failure:
+  1. **Real latency-vs-quality regression PR (`demo/p6-failing-eval-gate`)**:
+     - Evaluated via `clm_decide`:
+       - Selected: `option_a_degrade_to_bm25_clause_latency_pr` (confidence `0.5354`)
+       - Candidate probabilities: `0.6903 / 0.2902 / 0.0195` (`option_a_degrade_to_bm25_clause_latency_pr=0.6903`).
+     - Switched the `extractive` candidate in `src/regrag/eval/run.py` from `hybrid_rerank` to lexical-only `bm25_clause`, cutting latency ~22x (`692.4 ms/q` -> `31.4 ms/q`), and regenerated `pinned_predictions.jsonl` (`predictions_sha256=9963e25c81a2d11d105cf57793353d8d2dccd819812ab7cd036bd2f3c7c2aa4a`) and `pinned_results.json` live against `data/index/index.sqlite` using the identical unmodified 150-question `questions.jsonl` (`50df94c5...`) and unmodified `ADR-011` gate thresholds.
+  2. **Unit-test fixture isolation (`tests/test_api.py`)**:
+     - Decouple `tests/test_api.py` from production `pinned_predictions.jsonl` by supplying a self-contained synthetic pinned-eval fixture, ensuring `make check` validates API behavior independently while `make eval` remains the single authoritative gate over production evaluation artifacts.
+  3. **CI failure diagnostics (`.github/workflows/ci.yml`)**:
+     - Echo `EVAL_OUTPUT` on non-zero exit in `.github/workflows/ci.yml` so the full Markdown ablation table and `GATE VERDICT: FAIL` check breakdown are printed directly in failing CI job logs.
+  4. **Verified live P6 GitHub evidence (open, intentionally unmerged)**:
+     - Pull Request: `https://github.com/Dash3210/regrag/pull/1` (branch `demo/p6-failing-eval-gate`, head SHA `a74e6fcb7827bc9cdb9133c99b8097f80f22945a`, state: open / intentionally unmerged).
+     - Red `pull_request` CI run: `https://github.com/Dash3210/regrag/actions/runs/47686078065`:
+       - Step 5 `Run quality gate checks` (`make check`): **`success`** (`ruff`, `mypy`, `432 passed`, `93.44%` coverage, `10` eval-integrity checks).
+       - Step 6 `Run deterministic pinned evaluation gate` (`make eval`): **`failure`** (`GATE VERDICT: FAIL` on held-out `test`, `n=120`).
+       - Job `Container Build & Runtime Smoke` (`needs: gate`): **`skipped`**.
+     - Observed held-out `test` (`n=120`) regression caught by `make eval` (`extractive` degraded vs `main`):
+       - `abstention_quality`: **FAIL** (`R=0.6500 < 0.80`, down from `0.9500`; `P=0.9286`).
+       - `citation_precision`: **FAIL** (`0.4750 < 0.50`, down from `0.5650`).
+       - `nDCG@10`: `0.669` (down from `0.748`; gain vs `bm25_fixed` `+0.0996`).
+       - `citation_recall`: `0.556` (down from `0.726`; gain vs `bm25_fixed` `+0.1233`).
+       - `numeric_exact_match`: `0.529` (down from `0.647`).
+       - `version_confusion_rate`: `0.000` (unchanged).
+- Consequences:
+  1. GitHub Actions now has permanent, auditable proof (PR #1 + run `47686078065`) that a plausible ~22x latency optimization passes lint, typecheck, and unit tests (`make check`) yet is automatically blocked by `make eval` before container build or merge.
+  2. Isolating `tests/test_api.py` onto a synthetic fixture cleanly separates API contract testing from production evaluation outcomes, while echoing `EVAL_OUTPUT` on failure makes red CI runs immediately diagnosable.
+- Alternatives rejected:
+  - Synthetic or hand-edited metric sabotage (`0.2902`): fails to demonstrate a realistic engineering trade-off and undermines confidence that real pipeline changes trigger the gate.
+  - Hard-coding a forced failure flag or weakening CI checks (`0.0195`): proves only a trivial exit-code path rather than live metric recomputation against regenerated predictions.

@@ -1,4 +1,4 @@
-"""Repository hygiene and P0/P1/P2/P3/P4/P5 evaluation integrity checks."""
+"""Repository hygiene and P0/P1/P2/P3/P4/P5/P6 evaluation integrity checks."""
 
 from __future__ import annotations
 
@@ -272,6 +272,7 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
         "014",
         "015",
         "016",
+        "017",
     ):
         assert re.search(rf"^## ADR-{adr_num}\b", content, flags=re.MULTILINE), (
             f"Missing '## ADR-{adr_num}' heading in docs/decisions.md"
@@ -368,6 +369,16 @@ def test_decisions_doc_contains_adrs_and_corpus_provenance(repo_root: Path) -> N
                 "ci.yml",
                 "needs: gate",
                 "10001",
+            ),
+        ),
+        (
+            "ADR-017",
+            (
+                "Status: accepted",
+                "demo/p6-failing-eval-gate",
+                "https://github.com/Dash3210/regrag/pull/1",
+                "47686078065",
+                "bm25_clause",
             ),
         ),
     ):
@@ -802,3 +813,9 @@ def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) ->
     assert "docs/decisions.md" in content, "README.md must link docs/decisions.md"
     assert "corpus/manifest.json" in content, "README.md must link corpus/manifest.json"
     assert "FIA Formula 1" in content, "README.md must name the FIA Formula 1 corpus"
+    assert "https://github.com/Dash3210/regrag/pull/1" in content, (
+        "README.md must link the P6 failing-gate PR #1"
+    )
+    assert "https://github.com/Dash3210/regrag/actions/runs/47686078065" in content, (
+        "README.md must link the P6 red GitHub Actions CI run 47686078065"
+    )

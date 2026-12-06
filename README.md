@@ -14,7 +14,7 @@ Citation-grounded retrieval and evaluation over multi-year **FIA Formula 1 Techn
 | P3 | Three Answer Modes, 150-Question Eval Harness & Ablation Gate | Complete |
 | P4 | FastAPI Service, Static Query UI & Observability | Complete |
 | P5 | Containerisation & CI Gate | Complete |
-| P6 | The Failing-Gate Pull Request | Planned |
+| P6 | The Failing-Gate Pull Request | Complete |
 | P7 | Failure Taxonomy, Static Pages Report & Ship | Planned |
 
 ## Quickstart
@@ -206,13 +206,23 @@ docker run --rm -p 8000:8000 \
 
 - **Sequential CI gate ([.github/workflows/ci.yml](.github/workflows/ci.yml)):** Runs two sequential jobs (`gate` -> `docker` with `needs: gate`) under least-privilege `permissions: contents: read`, `concurrency` cancellation, and `persist-credentials: false`. `gate` pre-installs CPU-only `torch` before `make install` and executes `make check`, `make eval`, `make gate-negative`, and `git diff --exit-code`; `docker` builds the image via `make docker` and verifies non-root `UID 10001`, image size ceiling, tampered-manifest startup refusal, and live container API smoke checks.
 
+## Failing-Gate Pull Request (P6 Proof)
+
+To prove the evaluation gate catches a real engineering regression on a live pull request rather than only in synthetic negative controls, [PR #1 (`demo/p6-failing-eval-gate`)](https://github.com/Dash3210/regrag/pull/1) remains intentionally open and unmerged as a permanent CI demonstration ([red GitHub Actions run `47686078065`](https://github.com/Dash3210/regrag/actions/runs/47686078065)):
+
+- **Real latency-vs-quality regression:** Switched the `extractive` candidate in `src/regrag/eval/run.py` from `hybrid_rerank` to lexical-only `bm25_clause` (~22x faster: `692.4 ms/q` -> `31.4 ms/q`) and regenerated `pinned_predictions.jsonl` live against `data/index/index.sqlite` on the identical unmodified 150-question benchmark and `ADR-011` thresholds.
+- **CI outcome on [run `47686078065`](https://github.com/Dash3210/regrag/actions/runs/47686078065):**
+  - `make check` (`ruff`, `mypy`, `432 passed`, `93.44%` coverage, `10` eval-integrity checks): **green (`success`)**.
+  - `make eval` (held-out `test`, `n=120`): **red (`failure`, `GATE VERDICT: FAIL`)** — caught `abstention_quality` (`R=0.6500 < 0.80`, down from `0.9500`) and `citation_precision` (`0.4750 < 0.50`, down from `0.5650`).
+  - `docker` (`Container Build & Runtime Smoke`, `needs: gate`): **skipped**.
+
 ## Corpus Licensing & Provenance
 
 The corpus comprises 4 official **FIA Formula 1 Technical & Sporting Regulations** PDFs (`fia_2024_technical`, `fia_2025_technical`, `fia_2024_sporting`, `fia_2025_sporting`; 583 pages total), pinned by exact HTTPS URL, byte size, page count, and SHA-256 digest in [corpus/manifest.json](corpus/manifest.json). `regrag fetch` verifies `%PDF-` headers, rejects HTTPS-to-HTTP redirect downgrades, and validates SHA-256 digests atomically before placing PDFs under gitignored `data/raw/`; `regrag parse` validates manifest provenance and writes deterministic JSONL outputs (`clauses.jsonl`, `pages.jsonl`, `parse_summary.json`) under gitignored `data/processed/`. Source regulation PDFs remain the property of the Fédération Internationale de l'Automobile (FIA) and are **never committed** to this repository.
 
 ## Documentation & Decisions
 
-- Architecture Decision Records (`ADR-001`–`ADR-016`, including P2 `ADR-008`–`ADR-010`, P3 `ADR-011`–`ADR-012`, P4 `ADR-013`–`ADR-014`, and P5 `ADR-015`–`ADR-016`): [docs/decisions.md](docs/decisions.md)
+- Architecture Decision Records (`ADR-001`–`ADR-017`, including P2 `ADR-008`–`ADR-010`, P3 `ADR-011`–`ADR-012`, P4 `ADR-013`–`ADR-014`, P5 `ADR-015`–`ADR-016`, and P6 `ADR-017`): [docs/decisions.md](docs/decisions.md)
 - Phase P0 30-Clause PDF Corpus Spike: [docs/p0-corpus-spike.md](docs/p0-corpus-spike.md)
 - Phase P1 Parse Accuracy & 30-Clause Comparison Report: [docs/p1-parse-accuracy.md](docs/p1-parse-accuracy.md)
 - Phase P2 Hybrid Index & Retrieval Verification Report: [docs/p2-index-retrieval.md](docs/p2-index-retrieval.md)
