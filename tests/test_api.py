@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
 import threading
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -26,12 +25,14 @@ from regrag.answer import (
     MissingCredentialsError,
 )
 from regrag.corpus.parse import ClauseRecord, CleanedPage
-from regrag.eval.run import (
-    DEFAULT_PINNED_PREDICTIONS_PATH,
-    DEFAULT_PINNED_RESULTS_PATH,
-    DEFAULT_QUESTIONS_PATH,
-    run_eval,
+from regrag.eval.metrics import (
+    ABLATION_CONFIGS,
+    QuestionPrediction,
+    compute_config_metrics,
+    evaluate_gate,
+    load_questions,
 )
+from regrag.eval.run import run_eval
 from regrag.index import IndexIntegrityError, build_index
 from regrag.retrieve import VersionLeakageError
 from regrag.serve import (
@@ -421,9 +422,242 @@ def _copy_pinned_eval(base_dir: Path) -> tuple[Path, Path, Path]:
     q_dst = eval_dir / "questions.jsonl"
     p_dst = eval_dir / "pinned_predictions.jsonl"
     r_dst = eval_dir / "pinned_results.json"
-    shutil.copy2(DEFAULT_QUESTIONS_PATH, q_dst)
-    shutil.copy2(DEFAULT_PINNED_PREDICTIONS_PATH, p_dst)
-    shutil.copy2(DEFAULT_PINNED_RESULTS_PATH, r_dst)
+
+    question_rows: list[dict[str, Any]] = [
+        {
+            "question_id": "q_syn_001",
+            "split": "test",
+            "category": "numeric",
+            "question": "What is the minimum mass of the car in 2024?",
+            "year": 2024,
+            "doc_type": "technical",
+            "answerable": True,
+            "gold_chunk_ids": ["fia_2024_technical::normative::4.1"],
+            "gold_clause_ids": ["4.1"],
+            "gold_doc_ids": ["fia_2024_technical"],
+            "gold_page_ranges": [[12, 12]],
+            "expected_number": 798.0,
+            "expected_unit": "kg",
+            "tolerance": 0.0,
+            "notes": "Synthetic numeric test fixture.",
+        },
+        {
+            "question_id": "q_syn_002",
+            "split": "test",
+            "category": "version_sensitive",
+            "question": "What is the minimum mass of the car in 2025?",
+            "year": 2025,
+            "doc_type": "technical",
+            "answerable": True,
+            "gold_chunk_ids": ["fia_2025_technical::normative::4.1"],
+            "gold_clause_ids": ["4.1"],
+            "gold_doc_ids": ["fia_2025_technical"],
+            "gold_page_ranges": [[12, 12]],
+            "expected_number": 800.0,
+            "expected_unit": "kg",
+            "tolerance": 0.0,
+            "notes": "Synthetic version-sensitive test fixture.",
+        },
+        {
+            "question_id": "q_syn_003",
+            "split": "test",
+            "category": "unanswerable",
+            "question": "What is the minimum mass of the car in 2026?",
+            "year": 2026,
+            "doc_type": None,
+            "answerable": False,
+            "gold_chunk_ids": [],
+            "gold_clause_ids": [],
+            "gold_doc_ids": [],
+            "gold_page_ranges": [],
+            "expected_number": None,
+            "expected_unit": None,
+            "tolerance": None,
+            "notes": "Synthetic unanswerable test fixture.",
+        },
+    ]
+    q_dst.write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in question_rows),
+        encoding="utf-8",
+    )
+
+    preds_by_config: dict[str, list[QuestionPrediction]] = {cfg: [] for cfg in ABLATION_CONFIGS}
+    for cfg in ABLATION_CONFIGS:
+        if cfg == "bm25_fixed":
+            preds_by_config[cfg] = [
+                QuestionPrediction(
+                    question_id="q_syn_001",
+                    config=cfg,
+                    abstained=False,
+                    abstention_reason=None,
+                    retrieved_chunk_ids=("fia_2024_technical::fixed::0",),
+                    retrieved_clause_ids=("fixed_0",),
+                    retrieved_doc_ids=("fia_2024_technical",),
+                    retrieved_years=(2024,),
+                    retrieved_section_kinds=("normative",),
+                    retrieved_page_ranges=((1, 1),),
+                    retrieved_fixed_matched_gold_ids=(),
+                    cited_chunk_ids=("fia_2024_technical::fixed::0",),
+                    cited_clause_ids=("fixed_0",),
+                    cited_doc_ids=("fia_2024_technical",),
+                    cited_years=(2024,),
+                    cited_section_kinds=("normative",),
+                    extracted_numbers=(),
+                    answer_text=None,
+                    latency_ms=1.0,
+                    cost_usd=0.0,
+                ),
+                QuestionPrediction(
+                    question_id="q_syn_002",
+                    config=cfg,
+                    abstained=False,
+                    abstention_reason=None,
+                    retrieved_chunk_ids=("fia_2025_technical::fixed::0",),
+                    retrieved_clause_ids=("fixed_0",),
+                    retrieved_doc_ids=("fia_2025_technical",),
+                    retrieved_years=(2025,),
+                    retrieved_section_kinds=("normative",),
+                    retrieved_page_ranges=((1, 1),),
+                    retrieved_fixed_matched_gold_ids=(),
+                    cited_chunk_ids=("fia_2025_technical::fixed::0",),
+                    cited_clause_ids=("fixed_0",),
+                    cited_doc_ids=("fia_2025_technical",),
+                    cited_years=(2025,),
+                    cited_section_kinds=("normative",),
+                    extracted_numbers=(),
+                    answer_text=None,
+                    latency_ms=1.0,
+                    cost_usd=0.0,
+                ),
+                QuestionPrediction(
+                    question_id="q_syn_003",
+                    config=cfg,
+                    abstained=False,
+                    abstention_reason=None,
+                    retrieved_chunk_ids=(),
+                    retrieved_clause_ids=(),
+                    retrieved_doc_ids=(),
+                    retrieved_years=(),
+                    retrieved_section_kinds=(),
+                    retrieved_page_ranges=(),
+                    retrieved_fixed_matched_gold_ids=(),
+                    cited_chunk_ids=(),
+                    cited_clause_ids=(),
+                    cited_doc_ids=(),
+                    cited_years=(),
+                    cited_section_kinds=(),
+                    extracted_numbers=(),
+                    answer_text=None,
+                    latency_ms=1.0,
+                    cost_usd=0.0,
+                ),
+            ]
+        else:
+            preds_by_config[cfg] = [
+                QuestionPrediction(
+                    question_id="q_syn_001",
+                    config=cfg,
+                    abstained=False,
+                    abstention_reason=None,
+                    retrieved_chunk_ids=("fia_2024_technical::normative::4.1",),
+                    retrieved_clause_ids=("4.1",),
+                    retrieved_doc_ids=("fia_2024_technical",),
+                    retrieved_years=(2024,),
+                    retrieved_section_kinds=("normative",),
+                    retrieved_page_ranges=((12, 12),),
+                    retrieved_fixed_matched_gold_ids=(),
+                    cited_chunk_ids=("fia_2024_technical::normative::4.1",),
+                    cited_clause_ids=("4.1",),
+                    cited_doc_ids=("fia_2024_technical",),
+                    cited_years=(2024,),
+                    cited_section_kinds=("normative",),
+                    extracted_numbers=((798.0, "kg"),),
+                    answer_text=None,
+                    latency_ms=1.5,
+                    cost_usd=0.0,
+                ),
+                QuestionPrediction(
+                    question_id="q_syn_002",
+                    config=cfg,
+                    abstained=False,
+                    abstention_reason=None,
+                    retrieved_chunk_ids=("fia_2025_technical::normative::4.1",),
+                    retrieved_clause_ids=("4.1",),
+                    retrieved_doc_ids=("fia_2025_technical",),
+                    retrieved_years=(2025,),
+                    retrieved_section_kinds=("normative",),
+                    retrieved_page_ranges=((12, 12),),
+                    retrieved_fixed_matched_gold_ids=(),
+                    cited_chunk_ids=("fia_2025_technical::normative::4.1",),
+                    cited_clause_ids=("4.1",),
+                    cited_doc_ids=("fia_2025_technical",),
+                    cited_years=(2025,),
+                    cited_section_kinds=("normative",),
+                    extracted_numbers=((800.0, "kg"),),
+                    answer_text=None,
+                    latency_ms=1.5,
+                    cost_usd=0.0,
+                ),
+                QuestionPrediction(
+                    question_id="q_syn_003",
+                    config=cfg,
+                    abstained=True,
+                    abstention_reason="unsupported_year",
+                    retrieved_chunk_ids=(),
+                    retrieved_clause_ids=(),
+                    retrieved_doc_ids=(),
+                    retrieved_years=(),
+                    retrieved_section_kinds=(),
+                    retrieved_page_ranges=(),
+                    retrieved_fixed_matched_gold_ids=(),
+                    cited_chunk_ids=(),
+                    cited_clause_ids=(),
+                    cited_doc_ids=(),
+                    cited_years=(),
+                    cited_section_kinds=(),
+                    extracted_numbers=(),
+                    answer_text=None,
+                    latency_ms=0.5,
+                    cost_usd=0.0,
+                ),
+            ]
+
+    pred_lines: list[str] = []
+    for cfg in ABLATION_CONFIGS:
+        for pred in preds_by_config[cfg]:
+            payload = asdict(pred)
+            payload["answer_text"] = None
+            pred_lines.append(json.dumps(payload, sort_keys=True))
+    p_dst.write_text("\n".join(pred_lines) + "\n", encoding="utf-8")
+
+    questions = load_questions(q_dst, split="test")
+    metrics_by_config = {
+        cfg: compute_config_metrics(questions, preds_by_config[cfg], config=cfg)
+        for cfg in ABLATION_CONFIGS
+    }
+    verdict = evaluate_gate(
+        metrics_by_config,
+        candidate_config="extractive",
+        baseline_config="bm25_fixed",
+        split="test",
+    )
+    assert verdict.passed is True
+    q_sha = hashlib.sha256(q_dst.read_bytes()).hexdigest()
+    p_sha = hashlib.sha256(p_dst.read_bytes()).hexdigest()
+    results_payload = {
+        "mode": "pinned",
+        "split": "test",
+        "questions_count": len(questions),
+        "questions_sha256": q_sha,
+        "predictions_sha256": p_sha,
+        "metrics_by_config": {cfg: asdict(m) for cfg, m in metrics_by_config.items()},
+        "gate_verdict": asdict(verdict),
+        "duration_s": 0.0,
+    }
+    r_dst.write_text(
+        json.dumps(results_payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     return q_dst, p_dst, r_dst
 
 
