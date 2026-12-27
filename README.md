@@ -6,10 +6,35 @@
 | [MODEL_CARD.md](MODEL_CARD.md)
 | [Failure Taxonomy](docs/failures.md)
 
-Citation-grounded retrieval and evaluation over multi-year **FIA Formula 1 Technical & Sporting Regulations** (4 verified 2024 & 2025 PDFs pinned by SHA-256 in [corpus/manifest.json](corpus/manifest.json)).
-`regrag` uses a pure, inspectable Python stack — **no LangChain, no LlamaIndex, and no paid vector database SaaS** — built around a deterministic, extractive-first `$0` baseline with version-aware citation verification and offline evaluation gates.
+Citation-grounded Retrieval-Augmented Generation (RAG) over official **FIA Formula 1 Technical & Sporting Regulations** (`6,704` clauses across `583` pages in 4 verified 2024 & 2025 PDFs pinned by SHA-256 in [corpus/manifest.json](corpus/manifest.json)).
+
+AI assistants frequently invent fake rule citations and mix up 2024 vs. 2025 regulations. `regrag` searches official Formula 1 rulebooks, cites the exact rule clause, refuses to guess when evidence is missing, and runs locally on CPU for `$0`. Every result below is measured on `120` held-out test questions with automated CI regression gates.
+
+## Example Output
+
+```text
+Q (2025 Technical, Q045): What is the minimum overall mass of a Formula 1 power unit under the 2025 Technical Regulations?
+A: 151 kg — cited: fia_2025_technical::normative::5.5.1 (Article 5.5.1, 2025 Technical Regulations)
+
+Q (Out-of-scope, Q119): What is the maximum MGU-K electrical power output specified in the 2026 Formula 1 Technical Regulations?
+A: Abstained (unsupported_year). No verified regulatory support found. (0 citations)
+```
 
 ## Evaluation Results (Held-Out `test`, n = 120)
+
+**How to read the numbers:**
+- `recall@5`: Did the right rule clause land in the top 5 search results?
+- `nDCG@10`: Ranking quality from `0` to `1` (higher means the right clause ranks nearer #1).
+- `citation P/R`: Precision = cited clauses are actually right; Recall = none of the required clauses were missed.
+- `abstain P/R`: Refusing to guess on unanswerable questions (Recall) without refusing answerable ones (Precision).
+
+**Six tested configurations (simple baseline -> shipped `$0` system):**
+- `bm25_fixed`: Keyword search (BM25) over fixed 300-word sliding windows.
+- `bm25_clause`: Keyword search (BM25) over parsed regulatory clauses.
+- `dense_clause`: Semantic vector search (`intfloat/e5-small-v2`) over clauses.
+- `hybrid_rrf`: Reciprocal Rank Fusion combining keyword (`bm25_clause`) and semantic (`dense_clause`) search.
+- `hybrid_rerank`: `hybrid_rrf` top-20 reranked with a cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) and calibrated abstention.
+- `extractive`: Shipped `$0` system — `hybrid_rerank` plus sentence-level verbatim extraction and fail-closed citation verification.
 
 | Config | recall@5 | nDCG@10 | citation P/R | numeric acc | abstain P/R | ver conf | ms/q | $/1k |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -20,6 +45,8 @@ Citation-grounded retrieval and evaluation over multi-year **FIA Formula 1 Techn
 | `hybrid_rerank` | 0.804 | 0.748 | 0.455 / 0.726 | 0.765 | 0.760 / 0.950 | 0.000 | 692.1 | $0.00 |
 | `extractive` | 0.804 | 0.748 | 0.565 / 0.726 | 0.647 | 0.760 / 0.950 | 0.000 | 692.4 | $0.00 |
 
+- **Why `numeric acc` dropped (`0.824` -> `0.647`) and latency jumped (`47.9` -> `692.4 ms/q`):** Adding CPU cross-encoder reranking and strict sentence-level extraction traded speed and some numeric snippet extraction (short verbatim snippets can omit a value located in another sentence of the same cited clause) to push abstention recall from `0.650` to `0.950` (`19/20` unanswerable questions refused) and citation precision from `0.465` to `0.565`.
+- **Why `ver conf` (Version Confusion) is `0.000` on every row:** This metric measures explicit-year answerable queries (`0 / 90` on held-out `test`) guarded by a hard SQL year pre-filter. Implicit or ambiguous-year queries are outside that denominator.
 - **Pre-registered Gate (`ADR-011`, `extractive` vs `bm25_fixed`):** `GATE VERDICT: PASS (6/6)` — `nDCG@10` `+0.1791` (`>= 0.08`), `citation_recall` `+0.2933` (`>= 0.08`), `version_confusion_rate` `0.0000` (`<= 0.00`), `abstention_quality` `P=0.7600 / R=0.9500` (`P>=0.75, R>=0.80`), `citation_precision` `0.5650` (`>= 0.50`), `numeric_exact_match` `0.6471` (`>= 0.50`).
 - **Live CI regression proof:** [PR #1 (`demo/p6-failing-eval-gate`)](https://github.com/Dash3210/regrag/pull/1) proves `make check` stays green while `make eval` fails on a degraded `bm25_clause` PR ([red CI run `47686078065`](https://github.com/Dash3210/regrag/actions/runs/47686078065)).
 
@@ -40,20 +67,7 @@ Mutually exclusive error partition of `extractive` on held-out `test` (`43 / 120
 | `false_answer_on_unanswerable` | 1 | 2.3% | Unanswerable item answered instead of abstaining |
 | **Total Failed** | **43 / 120** | **100.0%** | **`77 / 120` (`64.2%`) clean pass** |
 
-See [docs/failures.md](docs/failures.md) for 24 verbatim sampled failure traces and honest blind spots, and [docs/index.html](docs/index.html) ([Live GitHub Pages Report](https://dash3210.github.io/regrag/)) for interactive charts.
-
-## Phase Status
-
-| Phase | Scope | Status |
-|---|---|---|
-| P0 | Setup & 30-Clause Corpus Spike | Complete |
-| P1 | Corpus Fetch & Clause-Aware Parser | Complete |
-| P2 | Hybrid Index, Retrieval & Version-Isolation Guards | Complete |
-| P3 | Three Answer Modes, 150-Question Eval Harness & Ablation Gate | Complete |
-| P4 | FastAPI Service, Static Query UI & Observability | Complete |
-| P5 | Containerisation & CI Gate | Complete |
-| P6 | The Failing-Gate Pull Request | Complete |
-| P7 | Failure Taxonomy, Static Pages Report & Ship | Complete |
+See [docs/failures.md](docs/failures.md) for 24 verbatim sampled failure traces and honest blind spots, and the [Live GitHub Pages Report](https://dash3210.github.io/regrag/) for interactive charts.
 
 ## Failing-Gate Pull Request (P6 Proof)
 
@@ -257,13 +271,13 @@ docker run --rm -p 8000:8000 \
 
 ## Corpus Licensing & Provenance
 
-The corpus comprises 4 official **FIA Formula 1 Technical & Sporting Regulations** PDFs (`fia_2024_technical`, `fia_2025_technical`, `fia_2024_sporting`, `fia_2025_sporting`; 583 pages total), pinned by exact HTTPS URL, byte size, page count, and SHA-256 digest in [corpus/manifest.json](corpus/manifest.json). `regrag fetch` verifies `%PDF-` headers, rejects HTTPS-to-HTTP redirect downgrades, and validates SHA-256 digests atomically before placing PDFs under gitignored `data/raw/`; `regrag parse` validates manifest provenance and writes deterministic JSONL outputs (`clauses.jsonl`, `pages.jsonl`, `parse_summary.json`) under gitignored `data/processed/`. Source regulation PDFs remain the property of the Fédération Internationale de l'Automobile (FIA) and are **never committed** to this repository.
+The corpus comprises 4 official **FIA Formula 1 Technical & Sporting Regulations** PDFs (`fia_2024_technical`, `fia_2025_technical`, `fia_2024_sporting`, `fia_2025_sporting`; `6,704` clauses across `583` pages), pinned by exact HTTPS URL, byte size, page count, and SHA-256 digest in [corpus/manifest.json](corpus/manifest.json). `regrag fetch` verifies `%PDF-` headers, rejects HTTPS-to-HTTP redirect downgrades, and validates SHA-256 digests atomically before placing PDFs under gitignored `data/raw/`; `regrag parse` validates manifest provenance and writes deterministic JSONL outputs (`clauses.jsonl`, `pages.jsonl`, `parse_summary.json`) under gitignored `data/processed/`. Source regulation PDFs remain the property of the Fédération Internationale de l'Automobile (FIA) and are **never committed** to this repository.
 
 ## Documentation
 
 - Model Card (capabilities, provenance, held-out metrics, blind spots): [MODEL_CARD.md](MODEL_CARD.md)
 - Failure Taxonomy & 24 Verbatim Sampled Failures: [docs/failures.md](docs/failures.md)
-- Zero-CDN Static Evaluation Report: [docs/index.html](docs/index.html) ([Live GitHub Pages](https://dash3210.github.io/regrag/))
+- Live Static Evaluation Report (GitHub Pages): [https://dash3210.github.io/regrag/](https://dash3210.github.io/regrag/)
 - Architecture Decision Records (`ADR-001`–`ADR-018`): [docs/decisions.md](docs/decisions.md)
 - Phase P0 30-Clause PDF Corpus Spike: [docs/p0-corpus-spike.md](docs/p0-corpus-spike.md)
 - Phase P1 Parse Accuracy & 30-Clause Comparison Report: [docs/p1-parse-accuracy.md](docs/p1-parse-accuracy.md)
@@ -271,3 +285,16 @@ The corpus comprises 4 official **FIA Formula 1 Technical & Sporting Regulations
 - Phase P3 Evaluation & Ablation Gate Report: [docs/p3-eval-report.md](docs/p3-eval-report.md)
 - Corpus Manifest (4 FIA PDFs with SHA-256 Provenance): [corpus/manifest.json](corpus/manifest.json)
 - Free-Tier Render Docker Blueprint: [render.yaml](render.yaml)
+
+## Phase Status
+
+| Phase | Scope | Status |
+|---|---|---|
+| P0 | Setup & 30-Clause Corpus Spike | Complete |
+| P1 | Corpus Fetch & Clause-Aware Parser | Complete |
+| P2 | Hybrid Index, Retrieval & Version-Isolation Guards | Complete |
+| P3 | Three Answer Modes, 150-Question Eval Harness & Ablation Gate | Complete |
+| P4 | FastAPI Service, Static Query UI & Observability | Complete |
+| P5 | Containerisation & CI Gate | Complete |
+| P6 | The Failing-Gate Pull Request | Complete |
+| P7 | Failure Taxonomy, Static Pages Report & Ship | Complete |

@@ -851,8 +851,17 @@ def test_readme_contains_phase_status_table_and_corpus_links(repo_root: Path) ->
     )
     assert "MODEL_CARD.md" in content, "README.md must link MODEL_CARD.md"
     assert "docs/failures.md" in content, "README.md must link docs/failures.md"
-    assert "docs/index.html" in content or "dash3210.github.io/regrag" in content, (
-        "README.md must link docs/index.html or GitHub Pages report"
+    assert "https://dash3210.github.io/regrag/" in content, (
+        "README.md must link the live GitHub Pages report"
+    )
+    assert "(docs/index.html)" not in content, (
+        "README.md must link the live GitHub Pages URL rather than raw docs/index.html"
+    )
+    assert "Retrieval-Augmented Generation (RAG)" in content, (
+        "README.md must expand RAG on first mention"
+    )
+    assert "6,704" in content and "583" in content, (
+        "README.md must state unified corpus stats (6,704 clauses across 583 pages)"
     )
     assert "render.yaml" in content, "README.md must link render.yaml"
 
@@ -1048,6 +1057,10 @@ def test_p7_static_pages_report_and_render_blueprint(repo_root: Path) -> None:
     assert "0 / 113" not in html, (
         "docs/index.html must not report stale 0 / 113 explicit-year denominator"
     )
+    assert "Retrieval-Augmented Generation (RAG)" in html, (
+        "docs/index.html must expand RAG on first mention"
+    )
+    assert "chart-wrap" in html, "docs/index.html must wrap SVGs in responsive .chart-wrap"
     for metric_str in _EXPECTED_TEST_EXTRACTIVE_METRICS:
         assert metric_str in html, (
             f"docs/index.html missing held-out test extractive metric {metric_str!r}"
@@ -1061,7 +1074,7 @@ def test_p7_static_pages_report_and_render_blueprint(repo_root: Path) -> None:
     html_bucket_counts: dict[str, int] = {}
     for bucket, expected_count in recomputed_buckets.items():
         row_match = re.search(
-            rf"<tr><td><code>{re.escape(bucket)}</code></td><td>(\d+)</td>",
+            rf"<td><code>{re.escape(bucket)}</code></td><td>(\d+)</td>",
             html,
         )
         assert row_match is not None, (
